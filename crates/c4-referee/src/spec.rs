@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use c4_built_in::BuiltInPlayer;
@@ -90,6 +92,10 @@ impl Player for SeededPlayer {
         self.player.new_game()
     }
 
+    fn stop_when(&mut self, stop: Arc<AtomicBool>) {
+        self.player.stop_when(stop);
+    }
+
     fn choose_move(
         &mut self,
         game: &Game,
@@ -153,7 +159,7 @@ mod tests {
         let error = player_from_spec("chess", 0, TIMEOUT).err().unwrap();
         assert_eq!(
             error.to_string(),
-            r#"unknown player "chess": expected easy, medium, hard, greedy, random or cmd:<command>"#
+            r#"unknown player "chess": expected easy, medium, hard, perfect, greedy, random or cmd:<command>"#
         );
     }
 }

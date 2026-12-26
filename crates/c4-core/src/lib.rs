@@ -10,4 +10,4 @@ mod position;
 pub use bitboard::Bitboard;
 pub use cell::{Cell, Row};
 pub use column::{Column, ParseColumnError};
-pub use position::{IllegalMove, Outcome, Position, Side};
+pub use position::{IllegalMove, Outcome, Position, Side, ThreatCheck};

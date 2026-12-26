@@ -15,6 +15,7 @@
 //! | `{"type":"new_game","first":"human","second":{"engine":"greedy"}}` | Start a game, dropping the current one. Each player is `"human"` or an engine from `welcome` |
 //! | `{"type":"play","column":"4"}` | Drop a piece for the human to move |
 //! | `{"type":"undo"}` | Go back to before the last move of a human |
+//! | `{"type":"analyze","on":true}` | Say from now on what each move is worth, also in later games, or with `false` stop. Needs a game |
 //!
 //! The server answers each with a `state`, or with an `error`.
 //!
@@ -32,7 +33,7 @@
 //! {"type":"state","players":{"first":"human","second":{"engine":"greedy"}},
 //!  "moves":["4","4"],"board":[[],[],[],["first","second"],[],[],[]],
 //!  "winning_cells":[],"to_move":"first","legal":["1","2","3","4","5","6","7"],
-//!  "can_undo":true,"status":{"kind":"human_turn"}}
+//!  "can_undo":true,"status":{"kind":"human_turn"},"analysis":null}
 //! ```
 //!
 //! - `moves` has the columns of the moves so far. The sides alternate, starting
@@ -49,6 +50,17 @@
 //!   `engine_resigned`; or `engine_failed`, with a `reason`. In the last two
 //!   the engine is the side in `to_move`. If `can_undo` is true, an `undo`
 //!   resumes the game, with the engine restarted if it failed.
+//! - `analysis` is `null` while analysis is off. Otherwise it lists what the moves of
+//!   the side to move are worth under perfect play, as far as that is known yet:
+//!
+//!   ```json
+//!   [{"column":"1","result":"draw"},{"column":"2","result":"loss","moves":7},
+//!    {"column":"4","result":"win","moves":4}]
+//!   ```
+//!
+//!   `moves` is how many more pieces the winner drops, including the winning one. The
+//!   list is empty in a finished game. Early in a game this can take
+//!   seconds, and each result is sent in a new `state` when it is ready.
 //!
 //! `{"type":"error","message":"..."}` answers a message that could not be
 //! carried out. The game is unchanged, and no `state` is sent in reply.
@@ -74,6 +86,11 @@ pub enum ClientMessage {
     ///
     /// Braces, because serde ignores unknown fields in a variant without them.
     Undo {},
+    /// Turn on or off the analysis of what each move is worth.
+    Analyze {
+        /// Whether it is on.
+        on: bool,
+    },
 }
 
 /// What game to play, and who plays it.
@@ -133,6 +150,36 @@ pub struct GameState {
     pub can_undo: bool,
     /// What the game is waiting for, or how it ended.
     pub status: Status,
+    /// What the moves are worth, as far as known, or `None` while analysis is off.
+    pub analysis: Option<Vec<MoveValue>>,
+}
+
+/// What a move is worth to the side that makes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct MoveValue {
+    /// The move.
+    pub column: Column,
+    /// How the game ends after it if nobody makes a mistake.
+    #[serde(flatten)]
+    pub result: MoveResult,
+}
+
+/// How a game ends under perfect play, for one side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum MoveResult {
+    /// The side wins.
+    Win {
+        /// How many more pieces it drops, including the winning one.
+        moves: usize,
+    },
+    /// Neither side can force a win.
+    Draw,
+    /// The side loses.
+    Loss {
+        /// How many more pieces the opponent drops, including the winning one.
+        moves: usize,
+    },
 }
 
 /// Who plays each side.
@@ -178,6 +225,7 @@ mod tests {
             r#"{"type":"new_game","first":"human","second":{"engine":"greedy"}}"#,
             r#"{"type":"play","column":"4"}"#,
             r#"{"type":"undo"}"#,
+            r#"{"type":"analyze","on":true}"#,
         ] {
             let parsed = serde_json::from_str::<ClientMessage>(line);
             assert!(parsed.is_ok(), "{line}: {parsed:?}");
@@ -215,6 +263,7 @@ mod tests {
             legal: vec![four],
             can_undo: true,
             status: Status::HumanTurn,
+            analysis: None,
         });
         assert_eq!(
             serde_json::to_string(&state).unwrap(),
@@ -222,7 +271,27 @@ mod tests {
                 r#"{"type":"state","players":{"first":"human","second":{"engine":"greedy"}},"#,
                 r#""moves":["4","4"],"board":[[],[],[],["first","second"],[],[],[]],"#,
                 r#""winning_cells":[{"column":"4","row":0}],"to_move":"first","legal":["4"],"#,
-                r#""can_undo":true,"status":{"kind":"human_turn"}}"#,
+                r#""can_undo":true,"status":{"kind":"human_turn"},"analysis":null}"#,
+            )
+        );
+    }
+
+    #[test]
+    fn move_values_are_written_as_documented() {
+        let value = |column: &str, result| MoveValue {
+            column: column.parse().unwrap(),
+            result,
+        };
+        let values = [
+            value("1", MoveResult::Draw),
+            value("2", MoveResult::Loss { moves: 7 }),
+            value("4", MoveResult::Win { moves: 4 }),
+        ];
+        assert_eq!(
+            serde_json::to_string(&values).unwrap(),
+            concat!(
+                r#"[{"column":"1","result":"draw"},{"column":"2","result":"loss","moves":7},"#,
+                r#"{"column":"4","result":"win","moves":4}]"#,
             )
         );
     }

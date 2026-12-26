@@ -10,6 +10,7 @@
   --panel: light-dark(#1d5fbf, #2a5da8);
   --first: light-dark(#d32f2f, #f0524d);
   --second: light-dark(#f2b807, #ffd23f);
+  --best-move: light-dark(#1d7a3a, #7fd694);
 }
 
 body {
@@ -136,6 +137,27 @@ button:hover:enabled {
   fill: var(--text);
   font-size: 34px;
   text-anchor: middle;
+}
+
+/* In the empty cell where a piece would land. */
+.column .value {
+  font-size: 32px;
+}
+
+.column .value.best {
+  fill: var(--best-move);
+  font-weight: bold;
+}
+
+/* The checkbox stays beside its label. */
+.toggle {
+  justify-content: center;
+  margin-top: 0.75rem;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.9rem;
 }
 
 /* Invisible until pointed at, but it takes the clicks of the whole column. */

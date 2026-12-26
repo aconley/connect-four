@@ -16,11 +16,7 @@ use c4_referee::{
 use clap::Args;
 use clap::builder::RangedU64ValueParser;
 
-use crate::cli::{DEFAULT_TIMEOUT_SECS, GameOptions, describe_spec};
-
-/// The time per move when neither `--movetime` nor `--depth` is given: short, since a
-/// tournament has thousands of moves.
-const DEFAULT_MOVE_TIME: Duration = Duration::from_millis(20);
+use crate::cli::{DEFAULT_TIMEOUT_SECS, GameOptions, QUICK_MOVE_TIME, describe_spec, print_table};
 
 /// The options of `tournament`.
 #[derive(Args)]
@@ -91,7 +87,7 @@ pub fn run(args: TournamentArgs) -> anyhow::Result<ExitCode> {
         games_per_pairing: args.games,
         opening_moves: args.opening_moves,
         seed: args.seed,
-        limits: args.game.limits(DEFAULT_MOVE_TIME),
+        limits: args.game.limits(QUICK_MOVE_TIME),
     };
     let mut standings = run_tournament(&mut players, &settings, |record| log.add(record));
     standings.sort_by(|a, b| b.elo.total_cmp(&a.elo));
@@ -112,27 +108,6 @@ fn print_standings(standings: &[Standing]) {
             ]
         }),
     );
-}
-
-/// Prints a table with its columns lined up: the first to the left, the others to the
-/// right.
-fn print_table<const COLUMNS: usize>(
-    header: [&str; COLUMNS],
-    rows: impl IntoIterator<Item = [String; COLUMNS]>,
-) {
-    let mut lines = vec![header.map(str::to_owned)];
-    lines.extend(rows);
-    let widths: [usize; COLUMNS] = std::array::from_fn(|column| {
-        let widths = lines.iter().map(|line| line[column].chars().count());
-        widths.max().unwrap_or(0)
-    });
-    for line in &lines {
-        print!("{:<width$}", line[0], width = widths[0]);
-        for (cell, width) in line.iter().zip(widths).skip(1) {
-            print!("  {cell:>width$}");
-        }
-        println!();
-    }
 }
 
 /// Follows the games of a tournament as they finish: writes them to the `--log`
@@ -222,12 +197,12 @@ mod tests {
         let Command::Tournament(args) = cli.command else {
             panic!("not parsed as `tournament`");
         };
-        args.game.limits(DEFAULT_MOVE_TIME).move_time
+        args.game.limits(QUICK_MOVE_TIME).move_time
     }
 
     #[test]
     fn moves_have_a_time_limit_unless_there_is_a_depth_limit() {
-        assert_eq!(move_time(&[]), Some(DEFAULT_MOVE_TIME));
+        assert_eq!(move_time(&[]), Some(QUICK_MOVE_TIME));
         assert_eq!(move_time(&["--depth", "3"]), None);
         assert_eq!(
             move_time(&["--movetime", "5"]),

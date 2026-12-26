@@ -37,14 +37,8 @@
 //! # Threats
 //!
 //! A *threat* is an empty cell that would complete four in a line. The board gives
-//! all the threats of a side at once, which settles many positions without trying
-//! any move. For the side to move, in this order:
-//!
-//! 1. If it has a threat where a piece can land now, it wins.
-//! 2. If the opponent has two such threats, it can block only one, and loses.
-//! 3. If the opponent has one, it has to play there.
-//! 4. It must not play directly below a threat of the opponent, who would then land
-//!    on it. If it has no other move, it loses.
+//! all the threats of a side at once, and [`Position::check_threats`] settles many
+//! positions with them, without trying any move.
 //!
 //! So the search never tries a move that lets the opponent win at once, and it sees
 //! a loss two plies before it happens.
@@ -63,7 +57,7 @@
 use std::time::Instant;
 
 use arrayvec::ArrayVec;
-use c4_core::{Bitboard, Cell, Column, Outcome, Position};
+use c4_core::{Bitboard, Cell, Column, Outcome, Position, ThreatCheck};
 
 use crate::heuristic::Heuristic;
 use crate::table::{Bound, Entry, Table};
@@ -164,9 +158,14 @@ impl<H: Heuristic> Searcher<H> {
         alpha: Value,
         beta: Value,
     ) -> Result<Value, OutOfTime> {
-        let moves = match sensible_moves(position) {
-            Sensible::Decided(value) => return Ok(value),
-            Sensible::Moves(moves) => moves,
+        let pieces = position.piece_count();
+        if pieces == Cell::COUNT {
+            return Ok(Value::DRAW);
+        }
+        let moves = match position.check_threats() {
+            ThreatCheck::WinsNow => return Ok(Value::win(pieces + 1)),
+            ThreatCheck::LosesNext => return Ok(-Value::win(pieces + 2)),
+            ThreatCheck::Moves(moves) => moves,
         };
         if depth == 0 {
             return Ok(self.heuristic.estimate(position));
@@ -222,43 +221,6 @@ impl<H: Heuristic> Searcher<H> {
     }
 }
 
-/// What the threats on the board say about the moves of a position.
-enum Sensible {
-    /// The result is certain without trying any.
-    Decided(Value),
-    /// The cells that a piece can land on without letting the opponent win at once.
-    /// There is at least one.
-    Moves(Bitboard),
-}
-
-/// Looks for the wins and losses that the threats show, as the
-/// [module documentation](self) explains. The game must not be won.
-#[inline]
-fn sensible_moves(position: &Position) -> Sensible {
-    let mover = position.to_move();
-    let pieces = position.piece_count();
-    if pieces == Cell::COUNT {
-        return Sensible::Decided(Value::DRAW);
-    }
-    let landing = position.landing_cells();
-    if !(position.threats(mover) & landing).is_empty() {
-        return Sensible::Decided(Value::win(pieces + 1));
-    }
-    let to_avoid = position.threats(mover.other());
-    let to_block = to_avoid & landing;
-    let candidates = if to_block.is_empty() {
-        landing
-    } else {
-        to_block
-    };
-    let moves = candidates.without(to_avoid.below());
-    if to_block.count() > 1 || moves.is_empty() {
-        // The opponent wins with its next piece.
-        return Sensible::Decided(-Value::win(pieces + 2));
-    }
-    Sensible::Moves(moves)
-}
-
 /// A position that can follow another.
 struct Child {
     /// The move that leads to it.
@@ -306,7 +268,7 @@ mod tests {
 
     use super::*;
     use crate::heuristic::ThreatsAndLines;
-    use crate::test_positions::{any_position, position, position_with};
+    use c4_test_positions::{any_position, position, position_with};
 
     /// Large enough for these tests.
     const LOG2_TABLE_LEN: u32 = 14;
@@ -339,63 +301,41 @@ mod tests {
     }
 
     /// The value of `position` by the definition of minimax: without a window or a
-    /// table. Uses the threats only where the depth runs out, if `depth` is given,
-    /// and otherwise plays every game to its end.
-    fn minimax(position: &Position, depth: Option<u8>, heuristic: &impl Heuristic) -> Value {
+    /// table. Uses the threats only where the depth runs out.
+    fn minimax(position: &Position, depth: u8, heuristic: &impl Heuristic) -> Value {
         match position.outcome() {
             // The side that has just moved has won.
             Some(Outcome::Win(_)) => return -Value::win(position.piece_count()),
             Some(Outcome::Draw) => return Value::DRAW,
             None => {}
         }
-        if depth == Some(0) {
-            return match sensible_moves(position) {
-                Sensible::Decided(value) => value,
-                Sensible::Moves(_) => heuristic.estimate(position),
+        if depth == 0 {
+            let pieces = position.piece_count();
+            return match position.check_threats() {
+                ThreatCheck::WinsNow => Value::win(pieces + 1),
+                ThreatCheck::LosesNext => -Value::win(pieces + 2),
+                ThreatCheck::Moves(_) => heuristic.estimate(position),
             };
         }
-        let values = position.legal_moves().map(|column| {
-            -minimax(
-                &position.after(column),
-                depth.map(|depth| depth - 1),
-                heuristic,
-            )
-        });
+        let values = position
+            .legal_moves()
+            .map(|column| -minimax(&position.after(column), depth - 1, heuristic));
         values.max().expect("a game that is not over has a move")
     }
 
     proptest! {
-        #[test]
-        fn threats_decide_only_what_minimax_does(position in position_with(32..Cell::COUNT)) {
-            let value = minimax(&position, None, &ThreatsAndLines);
-            match sensible_moves(&position) {
-                Sensible::Decided(decided) => prop_assert_eq!(decided, value),
-                Sensible::Moves(moves) => {
-                    // The moves left out lose at once.
-                    for column in position.legal_moves() {
-                        let loses = position
-                            .after(column)
-                            .legal_moves()
-                            .any(|reply| position.after(column).after(reply).outcome().is_some_and(
-                                |outcome| outcome != Outcome::Draw));
-                        prop_assert_eq!(moves.columns().any(|c| c == column), !loses);
-                    }
-                }
-            }
-        }
-
         #[test]
         fn search_finds_the_minimax_value_with_any_heuristic(
             position in any_position(),
             seed in any::<u64>(),
             depth in 1..5u8,
         ) {
-            let expected = minimax(&position, Some(depth), &MadeUp { seed });
+            let expected = minimax(&position, depth, &MadeUp { seed });
             let found = search(&position, depth, MadeUp { seed });
             prop_assert_eq!(found.value, expected);
             // The move is worth what the search says.
             let after = position.after(found.column);
-            prop_assert_eq!(-minimax(&after, Some(depth - 1), &MadeUp { seed }), expected);
+            prop_assert_eq!(-minimax(&after, depth - 1, &MadeUp { seed }), expected);
         }
 
         #[test]
@@ -404,7 +344,7 @@ mod tests {
             seed in any::<u64>(),
         ) {
             let mut searcher = Searcher::new(MadeUp { seed }, LOG2_TABLE_LEN);
-            let expected = minimax(&position, None, &MadeUp { seed });
+            let expected = minimax(&position, Cell::COUNT as u8, &MadeUp { seed });
             let columns = legal_columns(&position);
             for depth in 1..=(Cell::COUNT - position.piece_count()) as u8 {
                 let best = searcher.search(&position, &columns, depth, None).unwrap();
@@ -455,7 +395,7 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(1));
         // What it did in the meantime does not make a later search wrong.
         let best = searcher.search(&position, &columns, 5, None).unwrap();
-        assert_eq!(best.value, minimax(&position, Some(5), &ThreatsAndLines));
+        assert_eq!(best.value, minimax(&position, 5, &ThreatsAndLines));
     }
 
     #[test]

@@ -9,8 +9,6 @@ mod heuristic;
 mod player;
 mod search;
 mod table;
-#[cfg(test)]
-mod test_positions;
 mod value;
 
 pub use player::{AlphaBetaPlayer, Lookahead};

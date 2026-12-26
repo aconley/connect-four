@@ -100,6 +100,19 @@ impl Browser {
         self.send(json!({"type": "undo"}))
     }
 
+    fn analyze(&mut self, on: bool) -> Value {
+        self.send(json!({"type": "analyze", "on": on}))
+    }
+
+    /// Receives states until the analysis has a value for every move.
+    fn wait_for_analysis(&mut self, mut state: Value) -> Value {
+        while state["analysis"].as_array().unwrap().len() < state["legal"].as_array().unwrap().len()
+        {
+            state = self.receive();
+        }
+        state
+    }
+
     /// Receives states until no engine is thinking.
     fn wait_for_engines(&mut self, mut state: Value) -> Value {
         while state["status"]["kind"] == "engine_turn" {
@@ -207,7 +220,7 @@ fn welcome_lists_the_engines() {
     let (_, welcome) = server.connect();
     assert_eq!(
         welcome,
-        json!({"type": "welcome", "engines": ["easy", "medium", "hard", "greedy", "random", "fixed"]})
+        json!({"type": "welcome", "engines": ["easy", "medium", "hard", "perfect", "greedy", "random", "fixed"]})
     );
 }
 
@@ -230,8 +243,64 @@ fn the_state_describes_the_game() {
             "legal": ["1", "2", "3", "4", "5", "6", "7"],
             "can_undo": true,
             "status": {"kind": "human_turn"},
+            "analysis": null,
         })
     );
+}
+
+/// The moves to a position late enough that it is solved quickly. X wins at once in
+/// column 1, and unless it plays there or in column 2, O wins with the next move.
+const LATE_GAME: &str = "6477353636445377121212";
+
+#[test]
+fn the_analysis_says_what_each_move_is_worth_until_it_is_turned_off() {
+    let server = Server::start(&[]);
+    let (mut browser, _) = server.connect();
+    browser.new_game(human(), human());
+    for column in LATE_GAME.chars() {
+        browser.play(&column.to_string());
+    }
+    let state = browser.analyze(true);
+    let state = browser.wait_for_analysis(state);
+    let values = state["analysis"].as_array().unwrap();
+    assert_eq!(values.len(), 7);
+    assert_eq!(
+        values[0],
+        json!({"column": "1", "result": "win", "moves": 1})
+    );
+    assert_eq!(
+        values[2],
+        json!({"column": "3", "result": "loss", "moves": 1})
+    );
+
+    // Another position is analyzed anew.
+    let state = browser.play("2");
+    let state = browser.wait_for_analysis(state);
+    assert_eq!(
+        state["moves"].as_array().unwrap().len(),
+        LATE_GAME.len() + 1
+    );
+
+    assert_eq!(browser.analyze(false)["analysis"], Value::Null);
+}
+
+#[test]
+fn a_finished_game_has_an_empty_analysis_and_a_new_game_keeps_it_on() {
+    let server = Server::start(&[]);
+    let (mut browser, _) = server.connect();
+    browser.new_game(human(), human());
+    for column in ["1", "2", "1", "2", "1", "2", "1"] {
+        browser.play(column);
+    }
+    assert_eq!(browser.analyze(true)["analysis"], json!([]));
+    // The first moves are known in advance.
+    let state = browser.new_game(human(), human());
+    let state = browser.wait_for_analysis(state);
+    assert_eq!(
+        state["analysis"][3],
+        json!({"column": "4", "result": "win", "moves": 21})
+    );
+    assert_eq!(browser.analyze(false)["analysis"], Value::Null);
 }
 
 #[test]
@@ -501,6 +570,7 @@ fn bad_messages_get_an_error_and_change_nothing() {
     let (mut browser, _) = server.connect();
     assert_eq!(browser.play("1")["message"], "no game has been started");
     assert_eq!(browser.undo()["message"], "no game has been started");
+    assert_eq!(browser.analyze(true)["message"], "no game has been started");
     let before = browser.new_game(human(), human());
     for (message, mentioned) in [
         (json!({"type": "play", "column": "8"}), "invalid column"),

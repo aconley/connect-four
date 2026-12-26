@@ -158,6 +158,7 @@ version = "0.1.0"
 dependencies = [
  "c4-players",
  "c4-search",
+ "c4-solver",
  "clap",
  "strum",
 ]
@@ -218,6 +219,7 @@ dependencies = [
  "c4-core",
  "c4-players",
  "c4-protocol",
+ "c4-solver",
  "clap",
  "proptest",
  "serde",
@@ -235,6 +237,7 @@ dependencies = [
  "arrayvec",
  "c4-core",
  "c4-players",
+ "c4-test-positions",
  "proptest",
  "rand 0.10.5",
 ]
@@ -249,12 +252,39 @@ dependencies = [
  "c4-core",
  "c4-players",
  "c4-referee",
+ "c4-solver",
  "clap",
  "serde",
  "serde_json",
  "tokio",
  "tower-http",
  "tungstenite",
+]
+
+[[package]]
+name = "c4-solver"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrayvec",
+ "c4-core",
+ "c4-players",
+ "c4-test-positions",
+ "clap",
+ "proptest",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "c4-test-positions"
+version = "0.1.0"
+dependencies = [
+ "c4-core",
+ "proptest",
 ]
 
 [[package]]
@@ -414,6 +444,12 @@ dependencies = [
  "libc",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "fastrand"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "futures-core"
@@ -654,6 +690,12 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
 ]
+
+[[package]]
+name = "once_cell"
+version = "1.21.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "once_cell_polyfill"
@@ -960,6 +1002,19 @@ name = "sync_wrapper"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.4",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "terminal_size"

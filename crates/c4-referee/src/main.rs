@@ -1,7 +1,9 @@
 //! `c4-referee`: compares Connect 4 players in a tournament, or runs a game
-//! against you at the terminal. Subcommands: `play`, `tournament`.
+//! against you at the terminal, or grades players on solved positions. Subcommands:
+//! `play`, `tournament`, `grade`.
 
 mod cli;
+mod grade_command;
 mod human;
 mod play_command;
 mod tournament_command;
@@ -10,6 +12,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+use crate::grade_command::GradeArgs;
 use crate::play_command::PlayArgs;
 use crate::tournament_command::TournamentArgs;
 
@@ -59,12 +62,31 @@ enum Command {
                       unless either of them is given."
     )]
     Play(PlayArgs),
+
+    /// Measure how often players give away a win or a draw
+    ///
+    /// Each player is asked for its move in every one of a set of solved positions. A
+    /// move is a mistake if it turns a win into a draw or a loss, or a draw into a
+    /// loss. It is exact if no move is better: it wins as soon, or loses as late, as
+    /// can be done. The table that is printed has the share of moves without a
+    /// mistake, over all positions and by the number of pieces on the board, and the
+    /// share of exact ones. The best player is on top.
+    ///
+    /// A player SPEC is as in `tournament`.
+    #[command(
+        verbatim_doc_comment,
+        after_help = "Players get 20 ms per move unless --movetime or --depth is given.\n\n\
+                      The players run at the same time, one on each core. `perfect` uses all \
+                      cores, so grade it by itself if others have a time limit."
+    )]
+    Grade(GradeArgs),
 }
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Tournament(args) => tournament_command::run(args),
         Command::Play(args) => play_command::run(args),
+        Command::Grade(args) => grade_command::run(args),
     };
     match result {
         Ok(code) => code,

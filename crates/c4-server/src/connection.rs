@@ -9,6 +9,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
+use crate::analysis::Analyst;
 use crate::message::{ClientMessage, ServerMessage};
 use crate::session::{Session, Settings};
 
@@ -56,19 +57,26 @@ fn is_local_page(headers: &HeaderMap) -> bool {
 /// Plays games with one browser until it disconnects.
 async fn serve(mut socket: WebSocket, settings: &Settings) -> Result<(), axum::Error> {
     let mut session: Option<Session> = None;
+    let mut analyst = Analyst::new(settings.solver);
     send(&mut socket, &welcome(settings)).await?;
     loop {
         let result = tokio::select! {
             message = socket.recv() => match message.transpose()? {
                 None => return Ok(()),
-                Some(Message::Text(text)) => handle(&text, &mut session, settings),
+                Some(Message::Text(text)) => {
+                    handle(&text, &mut session, &mut analyst, settings)
+                }
                 // Pings are answered by axum, and binary messages mean nothing.
                 Some(_) => continue,
             },
             () = next_engine_move(&mut session) => Ok(()),
+            () = analyst.scored() => Ok(()),
         };
         let reply = match (result, &session) {
-            (Ok(()), Some(session)) => ServerMessage::State(session.state()),
+            (Ok(()), Some(session)) => {
+                let analysis = analyst.analyze(session.position());
+                ServerMessage::State(session.state(analysis))
+            }
             // Not reached, since everything that succeeds needs a game.
             (Ok(()), None) => continue,
             (Err(error), _) => ServerMessage::Error {
@@ -89,7 +97,12 @@ async fn next_engine_move(session: &mut Option<Session>) {
 }
 
 /// Carries out one message.
-fn handle(text: &str, session: &mut Option<Session>, settings: &Settings) -> anyhow::Result<()> {
+fn handle(
+    text: &str,
+    session: &mut Option<Session>,
+    analyst: &mut Analyst,
+    settings: &Settings,
+) -> anyhow::Result<()> {
     let message = serde_json::from_str(text).context("bad message")?;
     const NO_GAME: &str = "no game has been started";
     match message {
@@ -103,6 +116,10 @@ fn handle(text: &str, session: &mut Option<Session>, settings: &Settings) -> any
         ClientMessage::Undo {} => {
             let session = session.as_mut().context(NO_GAME)?;
             session.undo()?;
+        }
+        ClientMessage::Analyze { on } => {
+            session.as_ref().context(NO_GAME)?;
+            analyst.set_on(on);
         }
     }
     Ok(())

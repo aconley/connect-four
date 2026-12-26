@@ -27,7 +27,9 @@ export type ClientMessage =
   | NewGame
   | { type: "play"; column: Column }
   /** Goes back to before the last move of a human. */
-  | { type: "undo" };
+  | { type: "undo" }
+  /** Asks for an `analysis` with every state from now on, or for no more of them. */
+  | { type: "analyze"; on: boolean };
 
 /** What the server offers; sent once, on connecting. */
 export interface Welcome {
@@ -49,7 +51,22 @@ export interface GameState {
   legal: Column[];
   can_undo: boolean;
   status: Status;
+  /**
+   * What the moves of the side to move are worth under perfect play, as far as known;
+   * `null` while analysis is off.
+   */
+  analysis: MoveValue[] | null;
 }
+
+/**
+ * What a move is worth to the side that makes it. `moves` is how many more pieces the
+ * winner drops, including the winning one.
+ */
+export type MoveValue = { column: Column } & (
+  | { result: "win"; moves: number }
+  | { result: "draw" }
+  | { result: "loss"; moves: number }
+);
 
 export type Status =
   | { kind: "human_turn" }

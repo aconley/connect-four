@@ -3,7 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { act, StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
-import type { GameState, ServerMessage, Side, Welcome } from "./messages";
+import type { GameState, MoveValue, ServerMessage, Side, Welcome } from "./messages";
 
 /** Stands in for the browser's WebSocket, with the test as the server. */
 class FakeSocket extends EventTarget {
@@ -57,6 +57,7 @@ function state(changes: Partial<GameState> = {}): GameState {
     legal: ["1", "2", "3", "4", "5", "6", "7"],
     can_undo: true,
     status: { kind: "human_turn" },
+    analysis: null,
     ...changes,
   };
 }
@@ -297,11 +298,13 @@ test.each<[string, Partial<GameState>]>([
   expect(screen.getByRole("status").textContent).toBe(text);
 });
 
-test("an error is shown until the next state", () => {
+test("an error is shown until the next action", async () => {
   const socket = renderGame(state());
   socket.receive({ type: "error", message: "illegal move: 1" });
-  expect(screen.getByRole("alert").textContent).toBe("illegal move: 1");
+  // A state can arrive at any time, for example with another result of the analysis.
   socket.receive(state());
+  expect(screen.getByRole("alert").textContent).toBe("illegal move: 1");
+  await userEvent.click(screen.getByRole("button", { name: /^Play column 4/ }));
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -341,4 +344,78 @@ test("after losing the server, reconnecting starts a new game", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
   lastSocket().receive(WELCOME);
   expect(lastSocket().sent).toHaveLength(1);
+});
+
+/** An analysis of `state()` with a value for every column. */
+const ANALYSIS: MoveValue[] = [
+  { column: "1", result: "draw" },
+  { column: "2", result: "loss", moves: 7 },
+  { column: "3", result: "win", moves: 9 },
+  { column: "4", result: "win", moves: 4 },
+  { column: "5", result: "win", moves: 4 },
+  { column: "6", result: "draw" },
+  { column: "7", result: "loss", moves: 2 },
+];
+
+function checkbox(): HTMLInputElement {
+  return screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Show what each move is worth",
+  });
+}
+
+/** The values drawn on the board, the best ones marked with `*`. */
+function drawnValues(): string[] {
+  return [...document.querySelectorAll(".value")].map(
+    (value) => value.textContent + (value.classList.contains("best") ? "*" : ""),
+  );
+}
+
+test("the checkbox asks the server and shows what it says", async () => {
+  const socket = renderGame(state());
+  expect(checkbox().checked).toBe(false);
+  await userEvent.click(checkbox());
+  expect(socket.sent.at(-1)).toEqual({ type: "analyze", on: true });
+  socket.receive(state({ analysis: [] }));
+  expect(checkbox().checked).toBe(true);
+  await userEvent.click(checkbox());
+  expect(socket.sent.at(-1)).toEqual({ type: "analyze", on: false });
+});
+
+test("the values are shown, with the best ones marked", () => {
+  renderGame(state({ analysis: ANALYSIS }));
+  expect(drawnValues()).toEqual(["0", "−7", "+9", "+4*", "+4*", "0", "−2"]);
+  expect(
+    screen.getByRole("button", { name: /^Play column 4: .*, worth \+4, best$/ }),
+  ).toBeDefined();
+  expect(
+    screen.getByRole("button", { name: "Play column 2: empty, worth −7" }),
+  ).toBeDefined();
+  expect(screen.getByText(/the side to move wins/).textContent).not.toContain("seconds");
+});
+
+test("a later loss is better than a sooner one", () => {
+  const analysis: MoveValue[] = ANALYSIS.map(({ column }) => ({
+    column,
+    result: "loss",
+    moves: column === "3" ? 6 : 1,
+  }));
+  renderGame(state({ analysis }));
+  expect(drawnValues()).toEqual(["−1", "−1", "−6*", "−1", "−1", "−1", "−1"]);
+});
+
+test("a value that is still being computed is shown as such", () => {
+  renderGame(state({ analysis: ANALYSIS.slice(0, 2) }));
+  expect(drawnValues()).toEqual(["0", "−7", "…", "…", "…", "…", "…"]);
+  expect(screen.getByText(/the side to move wins/).textContent).toContain("seconds");
+});
+
+test("a full column and a finished game have no values", () => {
+  const full: Side[] = ["first", "second", "first", "second", "first", "second"];
+  const socket = renderGame(state({ board: board(full), analysis: [] }));
+  expect(drawnValues()).toHaveLength(6);
+  socket.receive(
+    state({ analysis: [], status: { kind: "finished", winner: null }, legal: [] }),
+  );
+  expect(drawnValues()).toEqual([]);
+  expect(screen.queryByText(/the side to move wins/)).toBeNull();
 });

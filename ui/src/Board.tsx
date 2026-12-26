@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { Column, GameState, Side } from "./messages";
 import { sideName } from "./names";
+import { type ShownValue, shownValue } from "./values";
 
 const COLUMNS = 7;
 const ROWS = 6;
@@ -86,6 +87,7 @@ export function Board({
               .map((cell) => cell.row)}
             isLastMove={column === lastMove}
             toMove={game.to_move}
+            value={shownValue(game, column)}
             onPlay={
               onPlay && game.legal.includes(column) ? () => onPlay(column) : undefined
             }
@@ -97,8 +99,8 @@ export function Board({
 }
 
 /**
- * What lies in front of the panel in one column: the marks on its pieces, its
- * number, and the area that is clicked.
+ * What lies in front of the panel in one column: the marks on its pieces, what a move
+ * into it is worth, its number, and the area that is clicked.
  */
 function BoardColumn({
   column,
@@ -106,6 +108,7 @@ function BoardColumn({
   winningRows,
   isLastMove,
   toMove,
+  value,
   onPlay,
 }: {
   column: Column;
@@ -113,6 +116,8 @@ function BoardColumn({
   winningRows: number[];
   isLastMove: boolean;
   toMove: Side;
+  /** What to show in the cell where the next piece would land, or null for none. */
+  value: ShownValue | null;
   /** Drops a piece here, or undefined if that is not possible now. */
   onPlay: (() => void) | undefined;
 }) {
@@ -121,6 +126,10 @@ function BoardColumn({
   );
   const contents = [names.join(", ") || "empty"];
   if (isLastMove) contents.push("last move");
+  if (value?.kind === "computing") contents.push("worth not yet known");
+  if (value?.kind === "known") {
+    contents.push(`worth ${value.text}${value.isBest ? ", best" : ""}`);
+  }
   const label = `${onPlay ? "Play column" : "Column"} ${column}: ${contents.join(", ")}`;
   return (
     // The same element whether or not it is a button, so that the keyboard
@@ -160,6 +169,16 @@ function BoardColumn({
           cy={middleOf(pieces.length)}
           r={HOLE - 4}
         />
+      )}
+      {value && (
+        <text
+          className={value.kind === "known" && value.isBest ? "value best" : "value"}
+          x={CELL / 2}
+          y={middleOf(pieces.length)}
+          dy="0.35em"
+        >
+          {value.kind === "known" ? value.text : "…"}
+        </text>
       )}
       {winningRows.map((row) => (
         <circle

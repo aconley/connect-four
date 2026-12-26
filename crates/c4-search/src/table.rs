@@ -111,7 +111,7 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_positions::position;
+    use c4_test_positions::position;
 
     fn entry(depth: u8, value: Value, bound: Bound) -> Entry {
         let best = Column::from_index(3).unwrap();

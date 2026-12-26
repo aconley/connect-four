@@ -3,12 +3,13 @@
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use c4_core::{Cell, Column, Outcome, Row, Side};
+use c4_core::{Cell, Column, Outcome, Position, Row, Side};
 use c4_players::{Game, PlayerError, SearchLimits};
+use c4_solver::Solver;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::engine::{Answer, EngineOption, EngineThread};
-use crate::message::{GameSetup, GameState, PlayerChoice, Players, Status};
+use crate::message::{GameSetup, GameState, MoveValue, PlayerChoice, Players, Status};
 
 /// The server's settings, the same for every game.
 pub struct Settings {
@@ -19,6 +20,8 @@ pub struct Settings {
     /// The least time an engine takes over a move that follows an engine's, so
     /// that a person can follow a game between engines.
     pub pace: Duration,
+    /// Says what moves are worth.
+    pub solver: &'static Solver,
 }
 
 impl Settings {
@@ -138,8 +141,13 @@ impl Session {
         }
     }
 
-    /// The state to show in the browser.
-    pub fn state(&self) -> GameState {
+    /// The current position.
+    pub fn position(&self) -> &Position {
+        self.game.position()
+    }
+
+    /// The state to show in the browser, with what is known about the moves.
+    pub fn state(&self, analysis: Option<Vec<MoveValue>>) -> GameState {
         let position = self.game.position();
         let status = self.status();
         let legal = match status {
@@ -165,6 +173,7 @@ impl Session {
             legal,
             can_undo: self.last_human_move().is_some(),
             status,
+            analysis,
         }
     }
 
@@ -173,13 +182,19 @@ impl Session {
     fn begin_turn(&mut self) {
         self.revision += 1;
         self.engine_error = None;
+        for seat in &self.seats {
+            if let Seat::Engine { thread, .. } = seat {
+                // It may still think about a position that has been undone.
+                thread.stop();
+            }
+        }
         if self.game.is_over() {
             return;
         }
         let to_move = self.game.position().to_move();
-        if let Seat::Engine { thread, .. } = self.seat(to_move) {
-            let follows_engine = !self.game.moves().is_empty()
-                && matches!(self.seat(to_move.other()), Seat::Engine { .. });
+        let follows_engine = !self.game.moves().is_empty()
+            && matches!(self.seat(to_move.other()), Seat::Engine { .. });
+        if let Seat::Engine { thread, .. } = &mut self.seats[to_move as usize] {
             let least_time = if follows_engine {
                 self.pace
             } else {

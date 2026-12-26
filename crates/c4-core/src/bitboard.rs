@@ -107,7 +107,7 @@ impl Bitboard {
     /// The cells directly below those of this set. A cell of the bottom row has
     /// none below it.
     #[inline]
-    pub const fn below(self) -> Self {
+    pub(crate) const fn below(self) -> Self {
         // The bottom cell of a column moves to the empty bit above the column
         // before it, or out of the number, so it has to be removed.
         Self((self.0 >> UP) & BOARD)

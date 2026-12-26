@@ -121,7 +121,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::test_positions::{any_position, position};
+    use c4_test_positions::{any_position, position};
 
     /// The estimate for the first player.
     fn for_first(position: &Position) -> Value {

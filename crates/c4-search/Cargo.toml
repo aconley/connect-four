@@ -14,6 +14,7 @@ c4-players = { path = "../c4-players" }
 rand = "0.10"
 
 [dev-dependencies]
+c4-test-positions = { path = "../c4-test-positions" }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

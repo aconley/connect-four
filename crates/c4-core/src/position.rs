@@ -57,6 +57,20 @@ pub struct Position {
     to_move: Side,
 }
 
+/// What [`Position::check_threats`] finds out about the next move, without trying any.
+///
+/// A threat is an empty cell that would complete four in a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreatCheck {
+    /// The side to move can complete four in a line now.
+    WinsNow,
+    /// Whatever the side to move does, the opponent completes four with its next piece.
+    LosesNext,
+    /// The cells where a piece can land without letting the opponent win at once. There
+    /// is at least one.
+    Moves(Bitboard),
+}
+
 impl Position {
     /// The empty board at the start of a game.
     pub const fn new() -> Self {
@@ -96,7 +110,7 @@ impl Position {
     /// The cells that a piece can land on: the lowest empty one of each column
     /// that is not full, whether or not the game is over.
     #[inline]
-    pub fn landing_cells(&self) -> Bitboard {
+    fn landing_cells(&self) -> Bitboard {
         self.occupied().landing_cells()
     }
 
@@ -105,6 +119,38 @@ impl Position {
     #[inline]
     pub fn threats(&self, side: Side) -> Bitboard {
         self.pieces(side).completing_four().without(self.occupied())
+    }
+
+    /// What the threats on the board say about the next move. Nobody may have won yet,
+    /// and the board must not be full.
+    ///
+    /// In this order:
+    ///
+    /// 1. If the side to move has a threat where a piece can land now, it wins.
+    /// 2. If the opponent has two such threats, only one can be blocked, so the side to
+    ///    move loses.
+    /// 3. If the opponent has one, the side to move has to play there.
+    /// 4. It must not play directly below a threat of the opponent, who would then land
+    ///    on it. If it has no other move, it loses.
+    #[inline]
+    pub fn check_threats(&self) -> ThreatCheck {
+        let landing = self.landing_cells();
+        if !(self.threats(self.to_move) & landing).is_empty() {
+            return ThreatCheck::WinsNow;
+        }
+        let to_avoid = self.threats(self.to_move.other());
+        let to_block = to_avoid & landing;
+        let candidates = if to_block.is_empty() {
+            landing
+        } else {
+            to_block
+        };
+        let moves = candidates.without(to_avoid.below());
+        if to_block.count() > 1 || moves.is_empty() {
+            ThreatCheck::LosesNext
+        } else {
+            ThreatCheck::Moves(moves)
+        }
     }
 
     /// A unique identifier of this position, for finding it in a table: equal positions
@@ -411,6 +457,48 @@ mod tests {
         }
     }
 
+    /// The columns that `check_threats` leaves after `moves`, which must not be decided.
+    fn unrefuted(moves: &str) -> String {
+        match position(moves).check_threats() {
+            ThreatCheck::Moves(cells) => cells.columns().map(|c| c.to_string()).collect(),
+            decided => panic!("{decided:?}"),
+        }
+    }
+
+    #[test]
+    fn without_threats_every_move_is_left() {
+        assert_eq!(unrefuted(""), "1234567");
+        // Column 1 is full.
+        assert_eq!(unrefuted("111111"), "234567");
+    }
+
+    #[test]
+    fn a_win_comes_before_everything_else() {
+        // Both sides have three in a column.
+        assert_eq!(position("121212").check_threats(), ThreatCheck::WinsNow);
+    }
+
+    #[test]
+    fn a_single_threat_has_to_be_blocked() {
+        assert_eq!(unrefuted("12121"), "1");
+    }
+
+    #[test]
+    fn two_threats_at_once_cannot_be_blocked() {
+        // . . O O . . .
+        // . . X X X . .   O to move; X can complete the row in columns 2 and 6.
+        assert_eq!(position("33445").check_threats(), ThreatCheck::LosesNext);
+    }
+
+    #[test]
+    fn a_piece_must_not_go_below_a_threat_of_the_opponent() {
+        // . X . . . . .
+        // . O x . . . .   O to move; X would complete the diagonal at `x`, where a
+        // . O . X . . .   piece can land once there is one below it.
+        // . X O O X . X
+        assert_eq!(unrefuted("225224437"), "124567");
+    }
+
     #[test]
     fn no_two_positions_have_the_same_key() {
         // Every position after up to six moves.
@@ -472,6 +560,32 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn check_threats_agrees_with_trying_the_moves(
+            picks in any::<[prop::sample::Index; 42]>(),
+            plies in 0..42usize,
+        ) {
+            let (_, position) = game(&picks[..plies]);
+            prop_assume!(!position.is_over());
+            let wins = |position: &Position| {
+                let mut after = position.legal_moves().map(|column| position.after(column));
+                after.any(|after| matches!(after.outcome(), Some(Outcome::Win(_))))
+            };
+            // The moves after which the opponent cannot win at once.
+            let safe: Vec<Column> = position
+                .legal_moves()
+                .filter(|&column| !wins(&position.after(column)))
+                .collect();
+            match position.check_threats() {
+                ThreatCheck::WinsNow => prop_assert!(wins(&position)),
+                ThreatCheck::LosesNext => prop_assert!(!wins(&position) && safe.is_empty()),
+                ThreatCheck::Moves(cells) => {
+                    prop_assert!(!wins(&position));
+                    prop_assert_eq!(cells.columns().collect::<Vec<_>>(), safe);
+                }
+            }
+        }
+
         #[test]
         fn mirroring_twice_changes_nothing(picks in any::<[prop::sample::Index; 42]>()) {
             let (_, position) = game(&picks);

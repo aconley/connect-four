@@ -6,6 +6,7 @@
 
 use c4_players::{GreedyPlayer, Player, RandomPlayer};
 use c4_search::{AlphaBetaPlayer, Lookahead};
+use c4_solver::PerfectPlayer;
 use clap::ValueEnum;
 
 /// A player that can be chosen by its name alone. The help of the command line shows
@@ -19,6 +20,8 @@ pub enum BuiltInPlayer {
     Medium,
     /// Looks as far ahead as the time allows.
     Hard,
+    /// Never gives anything away. Some of its early moves take seconds.
+    Perfect,
     /// Wins if it can, stops the opponent from winning at once, and otherwise
     /// plays near the center.
     Greedy,
@@ -57,6 +60,7 @@ impl BuiltInPlayer {
             Self::Easy => alpha_beta(Lookahead::Plies(1)),
             Self::Medium => alpha_beta(Lookahead::Plies(5)),
             Self::Hard => alpha_beta(Lookahead::Unlimited),
+            Self::Perfect => Box::new(PerfectPlayer::new(seed)),
             Self::Greedy => Box::new(GreedyPlayer::new(seed)),
             Self::Random => Box::new(RandomPlayer::new(seed)),
         }

@@ -116,3 +116,24 @@ fn a_tournament_rejects_a_player_that_is_listed_twice() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains("greedy:0 is listed twice"), "{stderr}");
 }
+
+#[test]
+fn grading_prints_a_line_for_each_player_with_the_best_first() {
+    let out = referee(&["grade", "random", "medium", "--depth", "3"]);
+    assert!(out.status.success(), "{out:?}");
+    let table = String::from_utf8(out.stdout).unwrap();
+    let first_words: Vec<_> = table
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(first_words, ["player", "medium:1", "random:0"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_player_that_fails_ends_the_grading_with_its_name() {
+    let out = referee(&["grade", "cmd:true"]);
+    assert_eq!(out.status.code(), Some(2));
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(error.contains("cmd:true"), "{error}");
+}

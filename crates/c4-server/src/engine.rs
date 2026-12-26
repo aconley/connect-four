@@ -2,7 +2,8 @@
 //! blocks the server.
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -39,6 +40,8 @@ struct Request {
     revision: u64,
     game: Game,
     least_time: Duration,
+    /// Becomes true when the answer is no longer wanted.
+    stop: Arc<AtomicBool>,
 }
 
 /// An engine's answer to [`EngineThread::request_move`].
@@ -51,8 +54,17 @@ pub struct Answer {
 
 /// One engine playing one game on its own thread. Dropping this ends the
 /// thread, and the engine with it, once the setup or move in progress is done.
+/// A move in progress is told to stop.
 pub struct EngineThread {
     requests: mpsc::Sender<Request>,
+    /// The `stop` of the latest request.
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for EngineThread {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 impl EngineThread {
@@ -79,7 +91,7 @@ impl EngineThread {
                     return;
                 }
                 let start = Instant::now();
-                let column = choose_move(&mut player, build, &request.game, &limits);
+                let column = choose_move(&mut player, build, &request, &limits);
                 thread::sleep(request.least_time.saturating_sub(start.elapsed()));
                 let revision = request.revision;
                 if answers.send(Answer { revision, column }).is_err() {
@@ -87,18 +99,29 @@ impl EngineThread {
                 }
             }
         });
-        Self { requests }
+        Self {
+            requests,
+            stop: Arc::default(),
+        }
+    }
+
+    /// Says that the move asked for last is no longer wanted. An engine that can take
+    /// long then stops; others finish it, and the answer is still sent.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 
     /// Asks for a move in `game`. The [`Answer`] arrives on the channel given
     /// to [`start`](Self::start), marked with `revision`, after
-    /// `least_time` or more. A search already in progress is not interrupted,
-    /// so the engine turns to this one after it.
-    pub fn request_move(&self, revision: u64, game: Game, least_time: Duration) {
+    /// `least_time` or more. This [stops](Self::stop) the request before it.
+    pub fn request_move(&mut self, revision: u64, game: Game, least_time: Duration) {
+        self.stop();
+        self.stop = Arc::default();
         let request = Request {
             revision,
             game,
             least_time,
+            stop: Arc::clone(&self.stop),
         };
         self.requests
             .send(request)
@@ -124,11 +147,13 @@ fn set_up(build: impl FnOnce() -> Result<Box<dyn Player>, SpecError>) -> Ready {
 fn choose_move(
     player: &mut Option<Ready>,
     build: impl FnOnce() -> Result<Box<dyn Player>, SpecError>,
-    game: &Game,
+    request: &Request,
     limits: &SearchLimits,
 ) -> Result<Column, PlayerError> {
+    let game = &request.game;
     let ready = player.take();
     let mut current = ready.unwrap_or_else(|| set_up(build))?;
+    current.stop_when(Arc::clone(&request.stop));
     let (current, column) = catch_crash(|| {
         let column = match current.choose_move(game, limits) {
             Ok(Some(column)) if game.position().is_legal(column) => Ok(column),
@@ -160,6 +185,15 @@ mod tests {
 
     use super::*;
 
+    fn request_for(game: Game) -> Request {
+        Request {
+            revision: 0,
+            game,
+            least_time: Duration::ZERO,
+            stop: Arc::default(),
+        }
+    }
+
     struct PanickingPlayer;
 
     impl Player for PanickingPlayer {
@@ -178,20 +212,20 @@ mod tests {
 
     #[test]
     fn a_player_that_panics_has_failed_and_is_replaced() {
-        let game = Game::new();
+        let request = request_for(Game::new());
         let limits = SearchLimits::default();
         let mut player = None;
         let crashed = choose_move(
             &mut player,
             || Ok(Box::new(PanickingPlayer)),
-            &game,
+            &request,
             &limits,
         );
         assert!(matches!(crashed, Err(PlayerError::Failed(_))));
         let column = choose_move(
             &mut player,
             || Ok(Box::new(GreedyPlayer::new(0))),
-            &game,
+            &request,
             &limits,
         );
         assert!(column.is_ok());
@@ -220,14 +254,14 @@ mod tests {
     fn a_player_that_chooses_no_legal_move_has_failed_and_is_replaced() {
         let first: Column = "1".parse().unwrap();
         // Column 1 is full.
-        let game = Game::from_moves([first; Row::COUNT]).unwrap();
+        let request = request_for(Game::from_moves([first; Row::COUNT]).unwrap());
         let limits = SearchLimits::default();
         for (column, reason) in [(Some(first), "illegal move: 1"), (None, "chose no move")] {
             let mut player = None;
             let build = || -> Result<Box<dyn Player>, SpecError> {
                 Ok(Box::new(StubbornPlayer { column }))
             };
-            let failed = choose_move(&mut player, build, &game, &limits);
+            let failed = choose_move(&mut player, build, &request, &limits);
             assert_eq!(failed, Err(PlayerError::Failed(reason.to_owned())));
             assert!(player.is_none());
         }
@@ -237,23 +271,50 @@ mod tests {
     fn a_player_that_is_set_up_is_not_built_again() {
         let mut player = Some(set_up(|| Ok(Box::new(GreedyPlayer::new(0)))));
         let build = || panic!("the player is already set up");
-        let column = choose_move(&mut player, build, &Game::new(), &SearchLimits::default());
+        let column = choose_move(
+            &mut player,
+            build,
+            &request_for(Game::new()),
+            &SearchLimits::default(),
+        );
         assert!(column.is_ok());
     }
 
     #[test]
     fn a_failed_setup_is_reported_once_and_then_tried_again() {
-        let game = Game::new();
+        let request = request_for(Game::new());
         let limits = SearchLimits::default();
         let error = || SpecError::Engine("no such engine".to_owned());
         let mut player = Some(set_up(|| Err(error())));
         let build = || -> Result<Box<dyn Player>, SpecError> { Ok(Box::new(GreedyPlayer::new(0))) };
-        let failed = choose_move(&mut player, build, &game, &limits);
+        let failed = choose_move(&mut player, build, &request, &limits);
         assert_eq!(
             failed,
             Err(PlayerError::Failed("no such engine".to_owned()))
         );
-        let column = choose_move(&mut player, build, &game, &limits);
+        let column = choose_move(&mut player, build, &request, &limits);
         assert!(column.is_ok());
+    }
+
+    #[test]
+    fn stopping_ends_the_long_search_of_perfect() {
+        let (sender, mut answers) = tokio::sync::mpsc::unbounded_channel();
+        let engine = EngineOption {
+            name: "perfect".to_owned(),
+            spec: "perfect".to_owned(),
+        };
+        let mut thread = EngineThread::start(engine, SearchLimits::default(), sender);
+        // Just after the openings, so this takes long.
+        let moves = "44444326".chars().map(|m| m.to_string().parse().unwrap());
+        thread.request_move(1, Game::from_moves(moves).unwrap(), Duration::ZERO);
+        thread.stop();
+        let answer = answers.blocking_recv().unwrap();
+        assert!(matches!(answer.column, Err(PlayerError::Failed(_))));
+
+        // It is usable again.
+        let moves = "121212".chars().map(|m| m.to_string().parse().unwrap());
+        thread.request_move(2, Game::from_moves(moves).unwrap(), Duration::ZERO);
+        let answer = answers.blocking_recv().unwrap();
+        assert_eq!(answer.column, Ok("1".parse().unwrap()));
     }
 }

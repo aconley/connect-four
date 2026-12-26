@@ -148,4 +148,5 @@ first ones come from British Squares.)
 - Next to property tests, have worked examples that a reader can check by eye, such as
   drawings of the board.
 - Test helpers that several modules of a crate share go in a `#[cfg(test)]` module named
-  for what it holds, such as `test_positions.rs`.
+  for what it holds. Those that several crates share go in a crate that is only a
+  `dev-dependency`, such as `c4-test-positions`.

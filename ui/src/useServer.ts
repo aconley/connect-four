@@ -6,7 +6,7 @@ interface Connection {
   status: "connecting" | "open" | "closed";
   welcome: Welcome | null;
   game: GameState | null;
-  /** Why the last action was refused, until something else happens. */
+  /** Why the last action was refused, until the next action. */
   error: string | null;
 }
 
@@ -57,6 +57,7 @@ export function useServer() {
   // depend on it without running again each time.
   const send = useCallback((message: ClientMessage) => {
     socketRef.current?.send(JSON.stringify(message));
+    setConnection((previous) => ({ ...previous, error: null }));
   }, []);
   const reconnect = useCallback(() => setAttempt((count) => count + 1), []);
 
@@ -68,7 +69,7 @@ function receive(previous: Connection, message: ServerMessage): Connection {
     case "welcome":
       return { status: "open", welcome: message, game: null, error: null };
     case "state":
-      return { ...previous, game: message, error: null };
+      return { ...previous, game: message };
     case "error":
       return { ...previous, error: message.message };
   }

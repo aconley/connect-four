@@ -1,5 +1,5 @@
 import { Board } from "./Board";
-import { describeStatus } from "./descriptions";
+import { describeAnalysis, describeStatus } from "./descriptions";
 import type { ClientMessage, GameState } from "./messages";
 
 /** The status of the game, the board and what can be done with it. */
@@ -29,6 +29,18 @@ export function GameView({
       >
         Undo
       </button>
+      <label className="toggle">
+        <input
+          type="checkbox"
+          disabled={!isOpen}
+          checked={game.analysis !== null}
+          onChange={(event) => send({ type: "analyze", on: event.target.checked })}
+        />
+        Show what each move is worth
+      </label>
+      {game.analysis !== null && game.status.kind !== "finished" && (
+        <p className="hint">{describeAnalysis(game)}</p>
+      )}
     </section>
   );
 }

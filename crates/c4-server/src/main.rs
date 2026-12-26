@@ -11,14 +11,17 @@
 //!
 //! - The server listens on the loopback address only, so other machines cannot
 //!   reach it, and [`connection`] refuses pages from other sites.
-//! - Every message is parsed into a type that can hold nothing but columns and
-//!   names ([`message::ClientMessage`]).
+//! - Every message is parsed into a type that can hold nothing but columns,
+//!   names and switches ([`message::ClientMessage`]).
+//! - Each connection has at most one analysis running, and an earlier one is
+//!   cancelled.
 //! - Only the command line can say which program to run as an engine. The
 //!   browser sends a name, which must equal the name of one of those engines
 //!   and never becomes part of a command. No shell is involved.
 //! - The page may only load what this server serves
 //!   ([`CONTENT_SECURITY_POLICY`]).
 
+mod analysis;
 mod connection;
 mod engine;
 mod message;
@@ -36,6 +39,7 @@ use axum::http::{HeaderValue, header};
 use axum::routing::get;
 use c4_built_in::BuiltInPlayer;
 use c4_players::SearchLimits;
+use c4_solver::Solver;
 use clap::Parser;
 use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
@@ -141,6 +145,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             depth: None,
         },
         pace: Duration::from_millis(cli.pace),
+        solver: Solver::shared(),
     };
     if !cli.ui.join("index.html").is_file() {
         eprintln!(

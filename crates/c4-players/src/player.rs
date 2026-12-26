@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use c4_core::Column;
@@ -59,6 +61,12 @@ pub trait Player {
     fn new_game(&mut self) -> Result<(), PlayerError> {
         Ok(())
     }
+
+    /// Gives the player a flag that becomes true when nobody waits for its move any
+    /// more. A [`choose_move`](Self::choose_move) in progress should then return soon,
+    /// and may fail. Does nothing by default, which is fine for players that never take
+    /// long.
+    fn stop_when(&mut self, _stop: Arc<AtomicBool>) {}
 
     /// Chooses a move for the side to move in `game`, or returns `Ok(None)`
     /// exactly when the game is already over.

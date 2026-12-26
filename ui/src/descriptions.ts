@@ -2,6 +2,7 @@
 
 import type { GameState, Side } from "./messages";
 import { sideName } from "./names";
+import { isComputing } from "./values";
 
 /** What the game is waiting for, or how it ended. */
 export function describeStatus(game: GameState): string {
@@ -22,6 +23,13 @@ export function describeStatus(game: GameState): string {
     case "engine_failed":
       return `${mover} failed: ${status.reason}.`;
   }
+}
+
+/** What the numbers on the board mean. */
+export function describeAnalysis(game: GameState): string {
+  const meaning =
+    "+4: the side to move wins with its 4th piece from now. −7: it loses to the opponent's 7th. 0: draw.";
+  return isComputing(game) ? `${meaning} Early moves can take some seconds.` : meaning;
 }
 
 /** A sentence about the move just made, or nothing if a human made it. */

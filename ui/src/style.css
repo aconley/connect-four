@@ -1,0 +1,227 @@
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#f6f5f1, #1c1d20);
+  --text: light-dark(#26272b, #e8e7e3);
+  --muted: light-dark(#6b6a65, #a09f99);
+  --square: light-dark(#ffffff, #33353b);
+  --square-hover: light-dark(#dcebdc, #3f5643);
+  --blocked: light-dark(#e3e0d8, #25262a);
+  --line: light-dark(#c9c6bc, #50525a);
+  --first: light-dark(#1f5fa8, #7db4f0);
+  --second: light-dark(#b8451f, #f09a72);
+  --only-first: light-dark(#bcd5f2, #2b4d73);
+  --only-second: light-dark(#f5c0b8, #703430);
+  --best-move: light-dark(#1d7a3a, #7fd694);
+  --last-move: light-dark(#c79a1b, #e0b94a);
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+}
+
+main {
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: 1rem;
+  text-align: center;
+}
+
+h1 {
+  margin: 0 0 0.75rem;
+  font-size: 1.5rem;
+}
+
+/* The game, with the moves and the setup beside it, or below on a phone. */
+.columns {
+  display: grid;
+  gap: 1.5rem;
+}
+
+@media (min-width: 48rem) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr) 18rem;
+  }
+}
+
+aside {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+fieldset {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+button,
+input,
+select {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--square);
+  color: inherit;
+  font: inherit;
+}
+
+button,
+select {
+  cursor: pointer;
+}
+
+input,
+select {
+  box-sizing: border-box;
+  width: 10.5rem;
+}
+
+button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+button:hover:enabled {
+  background: var(--square-hover);
+}
+
+.status {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.toggle {
+  gap: 0.5rem;
+  width: fit-content;
+  margin: 0 auto 0.75rem;
+}
+
+.toggle input {
+  width: auto;
+}
+
+.hint {
+  max-width: 30rem;
+  margin: 0 auto 0.75rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.score {
+  color: var(--muted);
+}
+
+/* Leaves room for the text around the board, so that nothing needs scrolling
+   unless the window is very short. */
+.board {
+  display: block;
+  width: min(100%, max(20rem, 100vh - 17.5rem));
+  margin: 0 auto;
+}
+
+.square rect {
+  fill: var(--square);
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+.square text {
+  fill: var(--muted);
+  font-size: 20px;
+}
+
+.square .value {
+  font-size: 36px;
+  text-anchor: middle;
+}
+
+.square .value.best {
+  fill: var(--best-move);
+  font-weight: 700;
+}
+
+.square.blocked rect {
+  fill: var(--blocked);
+}
+
+/* After the blocked squares, since the side to move may be the other one. */
+.square.only-first rect {
+  fill: var(--only-first);
+}
+
+.square.only-second rect {
+  fill: var(--only-second);
+}
+
+.square.last-move rect {
+  stroke: var(--last-move);
+  stroke-width: 5;
+}
+
+.square.copy {
+  opacity: 0.4;
+}
+
+.square {
+  outline: none;
+}
+
+.square:focus-visible rect {
+  stroke: var(--text);
+  stroke-width: 4;
+}
+
+.square.playable {
+  cursor: pointer;
+}
+
+.square.playable:hover rect,
+.square.playable:focus-visible rect {
+  fill: var(--square-hover);
+}
+
+.piece {
+  fill: none;
+  stroke-width: 11;
+  stroke-linecap: round;
+}
+
+.piece.first {
+  stroke: var(--first);
+}
+
+.piece.second {
+  stroke: var(--second);
+}
+
+.moves {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.moves :is(th, td) {
+  width: 33%;
+  padding: 0.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.moves tbody tr:nth-child(odd) {
+  background: var(--blocked);
+}
+
+.moves tbody th {
+  color: var(--muted);
+  font-weight: normal;
+}

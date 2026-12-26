@@ -53,8 +53,8 @@ use crate::table::{Bound, Entry, Table};
 /// and then help each other through the table.
 ///
 /// The time depends on the number of pieces on the board. With 12 pieces or more, a
-/// position takes a few hundredths of a second, with 8 about a second, and with 5 about
-/// ten. With fewer, the score is known in advance.
+/// position takes a few hundredths of a second, and with 7 or 8 usually a second or two.
+/// With fewer, the score is known in advance.
 pub struct Solver {
     table: Table,
     /// Scores known in advance, by the key of the canonical position.

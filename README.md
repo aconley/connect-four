@@ -31,7 +31,7 @@ Type the number of a column, 1 to 7, to drop a piece there; `help` lists the oth
 ## Players
 
 - `easy`, `medium` and `hard` look ahead with alpha-beta search, and judge the positions where they stop mainly by the empty cells that would complete four in a line. `easy` looks only at its own next move, though it sees whether that lets you win at once, or gives it two ways to win. `medium` looks five plies (one side's turn each) ahead. `hard` looks as far as its time allows, which late in a game is to the end.
-- `perfect` never gives anything away: it wins as soon as it can, and otherwise holds out as long as it can. It solves the position to the end of the game, so its moves take up to about 20 seconds with 4 to 6 pieces on the board, and soon after that no time at all.
+- `perfect` never gives anything away: it wins as soon as it can, and otherwise holds out as long as it can. It solves the position to the end of the game. The first 6 pieces are worked out in advance; after them, a move usually takes a second or two, and rarely more than 10, until about 12 pieces are on the board.
 - `greedy` wins if it can. Otherwise it avoids the moves that let you win at once, and among the rest plays as near the center as it can.
 - `random` plays any legal move.
 
@@ -47,13 +47,13 @@ cargo run --release -p c4-solver -- query 4453
 
 It prints what each legal move is worth, best first.
 
-The first moves of a game take the longest to solve, minutes for the empty board. So the results for all positions with up to 4 pieces are part of the programs, in `crates/c4-solver/openings.json`. This made them, and with more `--pieces` it extends them:
+The first moves of a game take the longest to solve, minutes for the empty board. So the results for all positions with up to 6 pieces are part of the programs, in `crates/c4-solver/openings.json`. This made them, and with more `--pieces` it extends them:
 
 ```sh
 cargo run --release -p c4-solver -- openings crates/c4-solver/openings.json
 ```
 
-It takes long, but it can be stopped and run again, and goes on where it was.
+It takes over an hour, but it can be stopped and run again, and goes on where it was.
 
 ## Comparing players
 

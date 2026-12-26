@@ -16,7 +16,7 @@ use crate::solver::Cancelled;
 /// and otherwise holds out as long as it can. Ties are broken at random.
 ///
 /// It uses [`Solver::shared`] and takes as long as that needs, whatever the limits say.
-/// That is up to about 20 seconds just after the openings, and soon almost nothing.
+/// That is at most about 10 seconds just after the openings, and soon almost nothing.
 #[derive(Debug)]
 pub struct PerfectPlayer {
     rng: StdRng,

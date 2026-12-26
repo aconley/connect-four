@@ -233,12 +233,12 @@ mod tests {
     #[test]
     fn the_built_in_openings_are_complete_and_agree_with_each_other() {
         let openings = built_in();
-        let levels = positions_by_pieces(4);
+        let levels = positions_by_pieces(6);
         assert_eq!(openings.len(), levels.iter().map(Vec::len).sum::<usize>());
-        for position in levels[4].iter() {
+        for position in levels[6].iter() {
             assert!(openings.contains_key(&position.key()), "{position}");
         }
-        for position in levels[..4].iter().flatten() {
+        for position in levels[..6].iter().flatten() {
             let expected = from_moves(position, &openings);
             assert_eq!(openings[&position.key()], expected, "{position}");
         }

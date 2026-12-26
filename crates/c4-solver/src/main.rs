@@ -35,7 +35,7 @@ enum Command {
         #[arg(
             long,
             value_name = "N",
-            default_value_t = 4,
+            default_value_t = 6,
             value_parser = RangedU64ValueParser::<usize>::new().range(..=8)
         )]
         pieces: usize,

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/aconley/connect-four"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+# Optimize release builds across crates: the searches and the exact solver are
+# CPU-bound.
+[profile.release]
+lto = "thin"
+codegen-units = 1

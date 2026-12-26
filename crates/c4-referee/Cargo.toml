@@ -1,0 +1,28 @@
+[package]
+name = "c4-referee"
+description = "Runs and logs Connect 4 matches between in-process and subprocess players"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+c4-built-in = { path = "../c4-built-in" }
+c4-core = { path = "../c4-core" }
+c4-oracle = { path = "../c4-oracle" }
+c4-players = { path = "../c4-players" }
+c4-protocol = { path = "../c4-protocol" }
+clap = { version = "4.6", features = ["derive", "wrap_help"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shlex = "2.0.1"
+strum = { version = "0.28.0", features = ["derive"] }
+thiserror = "2"
+wait-timeout = "0.2.1"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

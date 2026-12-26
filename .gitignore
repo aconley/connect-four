@@ -1,0 +1,7 @@
+/target
+__pycache__/
+/trainer/.venv
+/trainer/.*_cache
+*.onnx
+!/nets/*.onnx
+/trainer/runs

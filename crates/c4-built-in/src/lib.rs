@@ -1,12 +1,10 @@
 //! The players that need nothing but a name and a seed, so that every program can
-//! offer them: the engine, the referee and the server.
+//! offer them: the engine and the referee.
 //!
-//! This is the only list of them. A player that needs more, such as `alphazero` with
-//! its net, is not here.
+//! This is the only list of them. A player that needs more, such as one with a
+//! neural net, is not here.
 
-use c4_oracle::PerfectPlayer;
 use c4_players::{GreedyPlayer, Player, RandomPlayer};
-use c4_search::{AlphaBetaPlayer, Level};
 use clap::ValueEnum;
 
 /// A player that can be chosen by its name alone. The help of the command line shows
@@ -14,19 +12,11 @@ use clap::ValueEnum;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, strum::IntoStaticStr)]
 #[strum(serialize_all = "lowercase")]
 pub enum BuiltInPlayer {
-    /// Searches, looking only at its own next move.
-    Easy,
-    /// Searches five moves ahead, counting both sides'.
-    Medium,
-    /// Searches as far ahead as the time allows, usually to the end of the game.
-    Hard,
-    /// Leaves the opponent the fewest legal placements.
+    /// Wins if it can, stops the opponent from winning at once, and otherwise
+    /// plays near the center.
     Greedy,
     /// Picks a uniformly random legal move.
     Random,
-    /// Never gives a point away: looks moves up in the solved game. Solves it
-    /// when a game starts, which takes about ten seconds for Connect 4.
-    Perfect,
 }
 
 impl BuiltInPlayer {
@@ -35,7 +25,7 @@ impl BuiltInPlayer {
         Self::value_variants()
     }
 
-    /// The player called `name`, such as `easy`, if there is one.
+    /// The player called `name`, such as `greedy`, if there is one.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::from_str(name, false).ok()
     }
@@ -45,15 +35,17 @@ impl BuiltInPlayer {
         self.into()
     }
 
+    /// All the names, separated by commas, for a message or a help text.
+    pub fn all_names() -> String {
+        let names: Vec<_> = Self::all().iter().map(|player| player.name()).collect();
+        names.join(", ")
+    }
+
     /// Builds the player, whose random choices are determined by `seed`.
     pub fn build(self, seed: u64) -> Box<dyn Player> {
         match self {
-            Self::Easy => Box::new(AlphaBetaPlayer::new(Level::Easy, seed)),
-            Self::Medium => Box::new(AlphaBetaPlayer::new(Level::Medium, seed)),
-            Self::Hard => Box::new(AlphaBetaPlayer::new(Level::Hard, seed)),
             Self::Greedy => Box::new(GreedyPlayer::new(seed)),
             Self::Random => Box::new(RandomPlayer::new(seed)),
-            Self::Perfect => Box::new(PerfectPlayer::new(seed)),
         }
     }
 }
@@ -69,7 +61,7 @@ mod tests {
             assert_eq!(player.build(0).name(), player.name());
         }
         assert_eq!(BuiltInPlayer::from_name("chess"), None);
-        assert_eq!(BuiltInPlayer::from_name("Easy"), None);
+        assert_eq!(BuiltInPlayer::from_name("Greedy"), None);
     }
 
     #[test]

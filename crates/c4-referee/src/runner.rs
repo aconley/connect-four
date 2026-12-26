@@ -1,16 +1,14 @@
-use std::time::Instant;
-
-use c4_core::{Move, Outcome, Rules, Side};
+use c4_core::{Column, Outcome, Side};
 use c4_players::{Game, Player, PlayerError, SearchLimits};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// Why a game ended. Prints as `normal`, `resigned`, `illegal-move` or
 /// `player-failure`, as in the log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::Display, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::Display, Serialize)]
 #[strum(serialize_all = "kebab-case")]
 #[serde(rename_all = "kebab-case")]
 pub enum Termination {
-    /// Neither side could place a piece.
+    /// A side made four in a line, or the board filled up.
     Normal,
     /// A side resigned and lost.
     Resigned,
@@ -22,34 +20,37 @@ pub enum Termination {
 }
 
 /// Everything known about one finished game.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Serialized as JSON, with the field names as keys, it is one line of the game
+/// log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct GameRecord {
-    /// The name of the player who moved first.
+    /// The name of the player who moved first. A built-in player's name carries
+    /// its seed, as in `random:9`.
     pub first: String,
     /// The name of the player who moved second.
     pub second: String,
-    /// The rules the game was played under.
-    pub rules: Rules,
-    /// The search limits every move was asked to respect.
+    /// The search limits every move was asked to respect, such as
+    /// `{"move_time_ms":100}`.
     pub limits: SearchLimits,
-    /// The legal moves played, oldest first, passes included. An illegal
-    /// move that ended the game is not here; see `reason`.
-    pub moves: Vec<Move>,
-    /// The time each move in `moves` took to choose, in microseconds.
-    pub move_micros: Vec<u64>,
-    /// The winning side, or `None` for a draw.
+    /// How many of the first `moves` were given to the players and not chosen by
+    /// them.
+    pub opening_moves: usize,
+    /// The legal moves played, oldest first, as columns `"1"` to `"7"`. An
+    /// illegal move that ended the game is not here; see `reason`.
+    pub moves: Vec<Column>,
+    /// The winning side, `first` or `second`, or `None` (`null`) for a draw.
     pub winner: Option<Side>,
-    /// The final margin (first minus second minus komi), for a game that
-    /// ended normally.
-    pub margin: Option<i16>,
-    /// How the game ended.
+    /// How the game ended: `normal`, `resigned`, `illegal-move` or
+    /// `player-failure`.
     pub termination: Termination,
-    /// For a game that did not end normally, what happened.
+    /// For a game that did not end normally, what happened. Left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
-/// Plays one game of `rules`, checking every move, and returns the record.
-/// Both players are told `new_game(rules)` first.
+/// Plays on from `opening` to the end of the game, checking every move, and
+/// returns the record. Both players are told `new_game` first.
 ///
 /// A side loses at once if its player resigns ([`Termination::Resigned`]),
 /// plays an illegal move ([`Termination::IllegalMove`]), or fails or returns
@@ -57,24 +58,21 @@ pub struct GameRecord {
 pub fn play_game<'a>(
     first: &'a mut dyn Player,
     second: &'a mut dyn Player,
-    rules: Rules,
+    opening: &Game,
     limits: &SearchLimits,
 ) -> GameRecord {
     let names = [first.name().to_owned(), second.name().to_owned()];
-    let mut game = Game::new(rules);
-    let mut move_micros = Vec::new();
-    let result = play_to_the_end([first, second], &mut game, limits, &mut move_micros);
+    let mut game = opening.clone();
+    let result = play_to_the_end([first, second], &mut game, limits);
 
     let [first, second] = names;
     let record = GameRecord {
         first,
         second,
-        rules,
         limits: *limits,
+        opening_moves: opening.moves().len(),
         moves: game.moves().to_vec(),
-        move_micros,
         winner: None,
-        margin: None,
         termination: Termination::Normal,
         reason: None,
     };
@@ -84,7 +82,6 @@ pub fn play_game<'a>(
                 Some(Outcome::Win(side)) => Some(side),
                 _ => None,
             },
-            margin: Some(game.position().margin()),
             ..record
         },
         Err(forfeit) => GameRecord {
@@ -96,38 +93,33 @@ pub fn play_game<'a>(
     }
 }
 
-/// Plays `game`, which has just begun, until it is over or a side forfeits it. Adds the
-/// time that each legal move took to `move_micros`.
+/// Plays `game` until it is over or a side forfeits it.
 fn play_to_the_end(
     players: [&mut dyn Player; 2],
     game: &mut Game,
     limits: &SearchLimits,
-    move_micros: &mut Vec<u64>,
 ) -> Result<(), Forfeit> {
     for side in [Side::First, Side::Second] {
         players[side as usize]
-            .new_game(game.rules())
+            .new_game()
             .map_err(|error| Forfeit::by_error(side, error, "before the game"))?;
     }
     while !game.is_over() {
         let side = game.position().to_move();
         let when = format!("at move {}", game.moves().len() + 1);
-        let start = Instant::now();
-        let choice = players[side as usize].choose_move(game, limits);
-        let time = start.elapsed();
-        let mv = choice
+        let column = players[side as usize]
+            .choose_move(game, limits)
             .map_err(|error| Forfeit::by_error(side, error, &when))?
             .ok_or_else(|| Forfeit {
                 loser: side,
                 termination: Termination::PlayerFailure,
                 reason: format!("chose no move {when}, but the game is not over"),
             })?;
-        game.play(mv).map_err(|_| Forfeit {
+        game.play(column).map_err(|_| Forfeit {
             loser: side,
             termination: Termination::IllegalMove,
-            reason: format!("illegal move {mv} {when}"),
+            reason: format!("illegal move {column} {when}"),
         })?;
-        move_micros.push(time.as_micros() as u64);
     }
     Ok(())
 }
@@ -187,34 +179,33 @@ impl Tally {
     }
 }
 
-/// Plays `games` games between `a` and `b`, with `a` moving first in the
-/// even-numbered ones (counting from 0) and `b` in the odd ones. Calls
-/// `on_game` with each record as it finishes and the side that `a` played, and
-/// returns the tallies for `a` and `b`.
+/// Plays `games` games between `a` and `b`, in pairs: both games of a pair start
+/// from the same entry of `openings`, with `a` playing the first side in one and
+/// `b` in the other. An odd number of games leaves the last pair with one game.
+/// Calls `on_game` with each record as it finishes, and returns the tallies for
+/// `a` and `b`. `openings` must have an entry for every pair.
 ///
 /// A subprocess player that fails forfeits that game and, since it is dead,
 /// every remaining game too: the failures show up as
 /// [`Termination::PlayerFailure`] records. A player that resigns loses only
 /// that game.
-///
-/// The runner adds no randomness of its own: seed the players when
-/// building them, and the series is reproducible.
-pub fn run_series<'a>(
+pub(crate) fn run_series<'a>(
     a: &'a mut dyn Player,
     b: &'a mut dyn Player,
     games: u32,
-    rules: Rules,
+    openings: &[Game],
     limits: &SearchLimits,
-    mut on_game: impl FnMut(&GameRecord, Side),
+    mut on_game: impl FnMut(&GameRecord),
 ) -> [Tally; 2] {
     let mut tallies = [Tally::new(a.name()), Tally::new(b.name())];
     for game in 0..games {
+        let opening = &openings[(game / 2) as usize];
         let (a_side, record) = if game % 2 == 0 {
-            (Side::First, play_game(a, b, rules, limits))
+            (Side::First, play_game(a, b, opening, limits))
         } else {
-            (Side::Second, play_game(b, a, rules, limits))
+            (Side::Second, play_game(b, a, opening, limits))
         };
-        on_game(&record, a_side);
+        on_game(&record);
         match record.winner {
             None => tallies.iter_mut().for_each(|t| t.draws += 1),
             Some(side) => {

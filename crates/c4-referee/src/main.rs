@@ -1,9 +1,8 @@
-//! `c4-referee`: runs Connect 4 matches, or a game against you at the
-//! terminal. Subcommands: `match`, `tournament`, `play`.
+//! `c4-referee`: compares Connect 4 players in a tournament, or runs a game
+//! against you at the terminal. Subcommands: `play`, `tournament`.
 
 mod cli;
 mod human;
-mod match_command;
 mod play_command;
 mod tournament_command;
 
@@ -11,11 +10,10 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::match_command::MatchArgs;
 use crate::play_command::PlayArgs;
 use crate::tournament_command::TournamentArgs;
 
-/// Runs Connect 4 matches, or a game against you at the terminal
+/// Compares Connect 4 players, or runs a game against you at the terminal
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -25,39 +23,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Play a series of games between two players and log them
+    /// Play games between every two of several players and rate them
     ///
-    /// The players alternate who moves first, and the totals are printed at the
-    /// end. A player SPEC is the name of a built-in player, which may take a seed, as
+    /// Every player meets every other in a series of games. The games come in
+    /// pairs: both games of a pair open with the same few random moves, and the
+    /// players swap sides. The table that is printed at the end has the best
+    /// player on top. Its Elo column is the player's rating, worked out from the
+    /// results. A player rated 200 points above another is expected to score
+    /// about 76% against it, counting a draw as half a win. The average is 0, so
+    /// compare ratings only within one table.
+    ///
+    /// A player SPEC is the name of a built-in player, which may take a seed, as
     /// in `random:7`, or `cmd:<command line>` for an engine subprocess; in the
-    /// command line, an argument that contains spaces or backslashes needs quotes, as in a shell.
-    /// `perfect` solves the game before the first one starts, which takes about ten
-    /// seconds for Connect 4.
+    /// command line, an argument that contains spaces or backslashes needs
+    /// quotes, as in a shell.
     ///
     /// A subprocess that crashes, sends garbage or times out forfeits that game
     /// and every remaining one. If any game ends that way, a warning is printed
     /// and the exit status is 1. A resignation is an ordinary loss.
-    #[command(verbatim_doc_comment)]
-    Match(MatchArgs),
-
-    /// Rate several players, and grade their moves against perfect play
-    ///
-    /// Every player meets every other in a series of games, taking turns to move
-    /// first. The table that is printed at the end has the best player on top:
-    ///
-    /// - Elo: the player's rating, worked out from the results. A player rated 200
-    ///   points above another is expected to score about 76% against it, counting
-    ///   a draw as half a win. The average is 0, so compare ratings only within one
-    ///   table.
-    /// - mistakes: how many of the player's moves gave points away, compared with
-    ///   perfect play. Passes are not counted.
-    /// - points lost/move: how many points a move gave away on average.
-    ///
-    /// To grade the moves, the game is solved first, which takes about ten seconds
-    /// for Connect 4.
-    ///
-    /// A player SPEC is the same as for `match`, and failures are handled in the
-    /// same way.
     #[command(verbatim_doc_comment)]
     Tournament(TournamentArgs),
 
@@ -65,10 +48,8 @@ enum Command {
     ///
     /// Plays one game against a player SPEC: the name of a built-in player, which may
     /// take a seed, as in `random:7`, or `cmd:<command line>` for an engine subprocess.
-    /// `perfect` solves the game before it starts, which takes about ten seconds for
-    /// Connect 4. Enter moves like `c3`; `help` lists the commands, and `quit`
-    /// or `resign` gives up the game. You pass automatically when you have no
-    /// placement. X moves first.
+    /// Enter a column, 1 to 7; `help` lists the commands, and `quit` or `resign`
+    /// gives up the game. X moves first.
     #[command(
         verbatim_doc_comment,
         after_help = "--movetime and --depth limit the opponent only. It gets 1000 ms per move \
@@ -79,14 +60,13 @@ enum Command {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
-        Command::Match(args) => match_command::run(args),
         Command::Tournament(args) => tournament_command::run(args),
         Command::Play(args) => play_command::run(args),
     };
     match result {
         Ok(code) => code,
-        Err(message) => {
-            eprintln!("c4-referee: {message}");
+        Err(error) => {
+            eprintln!("c4-referee: {error:#}");
             ExitCode::from(2)
         }
     }

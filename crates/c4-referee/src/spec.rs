@@ -1,10 +1,31 @@
 use std::time::Duration;
 
 use c4_built_in::BuiltInPlayer;
-use c4_core::{Move, Rules};
-use c4_players::{Game, Player, PlayerError, SearchLimits, SearchReport};
+use c4_core::Column;
+use c4_players::{Game, Player, PlayerError, SearchLimits};
 
 use crate::subprocess::SubprocessPlayer;
+
+/// Why [`player_from_spec`] could not build a player.
+#[derive(Debug, thiserror::Error)]
+pub enum SpecError {
+    /// The command line of `cmd:` cannot be split into words.
+    #[error("the command of `cmd:` has an open quote or ends in a backslash")]
+    UnsplittableCommand,
+    /// Nothing follows `cmd:`.
+    #[error("`cmd:` needs a command")]
+    MissingCommand,
+    /// What follows the colon is not a seed. Holds the spec.
+    #[error("invalid seed in {0:?}: expected a whole number from 0")]
+    InvalidSeed(String),
+    /// No built-in player has this name. Holds the spec.
+    #[error("unknown player {0:?}: expected {names} or cmd:<command>", names = BuiltInPlayer::all_names())]
+    UnknownPlayer(String),
+    /// The engine subprocess did not start or failed the handshake. Holds the
+    /// reason.
+    #[error("{0}")]
+    Engine(String),
+}
 
 /// Builds a player from a command-line spec:
 ///
@@ -15,14 +36,12 @@ use crate::subprocess::SubprocessPlayer;
 ///   or backslashes needs quotes.
 ///
 /// A built-in player is named `kind:seed` with the seed it was actually given
-/// (`random` with a default seed of 9 is `random:9`), so that a log says how to
-/// reproduce the whole series. A single game also depends on those before it,
-/// because its players go on drawing random numbers. A subprocess is named by its
-/// whole spec.
+/// (`random` with a default seed of 9 is `random:9`), so that a log says which
+/// seed each player had. A game also depends on those before it, because the
+/// players go on drawing random numbers. A subprocess is named by its whole spec.
 ///
 /// `reply_timeout` applies to a subprocess only. It bounds the handshake and
-/// each command that does no searching, except that getting ready for a new game
-/// gets at least a minute. A `choose` may take the move time plus
+/// getting ready for a new game. A `choose` may take the move time plus
 /// `reply_timeout`; if there is no move time, `choose` is not limited at all, and
 /// a subprocess that never answers hangs the match. A subprocess that fails
 /// returns [`PlayerError::Failed`] from then on.
@@ -30,30 +49,25 @@ pub fn player_from_spec(
     spec: &str,
     default_seed: u64,
     reply_timeout: Duration,
-) -> Result<Box<dyn Player>, String> {
+) -> Result<Box<dyn Player>, SpecError> {
     if let Some(line) = spec.strip_prefix("cmd:") {
-        let words = shlex::split(line)
-            .ok_or("the command of `cmd:` has an open quote or ends in a backslash")?;
-        let (program, args) = words.split_first().ok_or("`cmd:` needs a command")?;
-        let player = SubprocessPlayer::spawn(spec.to_owned(), program, args, reply_timeout)?;
+        let words = shlex::split(line).ok_or(SpecError::UnsplittableCommand)?;
+        let (program, args) = words.split_first().ok_or(SpecError::MissingCommand)?;
+        let player = SubprocessPlayer::spawn(spec.to_owned(), program, args, reply_timeout)
+            .map_err(SpecError::Engine)?;
         return Ok(Box::new(player));
     }
     let (kind, seed) = match spec.split_once(':') {
         Some((kind, seed)) => {
             let seed = seed
                 .parse()
-                .map_err(|_| format!("invalid seed in {spec:?}: expected an integer"))?;
+                .map_err(|_| SpecError::InvalidSeed(spec.to_owned()))?;
             (kind, seed)
         }
         None => (spec, default_seed),
     };
-    let built_in = BuiltInPlayer::from_name(kind).ok_or_else(|| {
-        let names: Vec<_> = BuiltInPlayer::all().iter().map(|p| p.name()).collect();
-        format!(
-            "unknown player {spec:?}: expected {} or cmd:<command>",
-            names.join(", ")
-        )
-    })?;
+    let built_in =
+        BuiltInPlayer::from_name(kind).ok_or_else(|| SpecError::UnknownPlayer(spec.to_owned()))?;
     Ok(Box::new(SeededPlayer {
         name: format!("{kind}:{seed}"),
         player: built_in.build(seed),
@@ -72,20 +86,16 @@ impl Player for SeededPlayer {
         &self.name
     }
 
-    fn new_game(&mut self, rules: Rules) -> Result<(), PlayerError> {
-        self.player.new_game(rules)
+    fn new_game(&mut self) -> Result<(), PlayerError> {
+        self.player.new_game()
     }
 
     fn choose_move(
         &mut self,
         game: &Game,
         limits: &SearchLimits,
-    ) -> Result<Option<Move>, PlayerError> {
+    ) -> Result<Option<Column>, PlayerError> {
         self.player.choose_move(game, limits)
-    }
-
-    fn last_search(&self) -> Option<SearchReport> {
-        self.player.last_search()
     }
 }
 
@@ -102,10 +112,6 @@ mod tests {
             ("greedy", "greedy:1"),
             ("random:7", "random:7"),
             ("greedy:0", "greedy:0"),
-            ("perfect:3", "perfect:3"),
-            ("easy", "easy:1"),
-            ("medium", "medium:1"),
-            ("hard:2", "hard:2"),
         ] {
             let player = player_from_spec(spec, 1, TIMEOUT).unwrap();
             assert_eq!(player.name(), name);
@@ -114,7 +120,7 @@ mod tests {
 
     #[test]
     fn the_seed_reaches_the_player() {
-        let game = Game::new(Rules::BRITISH_SQUARES);
+        let game = Game::new();
         let limits = SearchLimits::default();
         let first_move = |spec| {
             let mut player = player_from_spec(spec, 0, TIMEOUT).unwrap();
@@ -125,14 +131,6 @@ mod tests {
             first_move("random:7"),
             direct.choose_move(&game, &limits).unwrap()
         );
-    }
-
-    #[test]
-    fn a_built_in_player_that_searches_reports_what_it_found() {
-        let mut player = player_from_spec("easy", 0, TIMEOUT).unwrap();
-        let game = Game::new(Rules::BRITISH_SQUARES);
-        player.choose_move(&game, &SearchLimits::default()).unwrap();
-        assert!(player.last_search().is_some());
     }
 
     #[test]
@@ -148,5 +146,14 @@ mod tests {
         ] {
             assert!(player_from_spec(spec, 0, TIMEOUT).is_err(), "{spec:?}");
         }
+    }
+
+    #[test]
+    fn the_message_for_an_unknown_player_lists_the_choices() {
+        let error = player_from_spec("chess", 0, TIMEOUT).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            r#"unknown player "chess": expected greedy, random or cmd:<command>"#
+        );
     }
 }

@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use c4_core::{Move, Rules};
+use c4_core::Column;
+use serde::{Deserialize, Serialize};
+use serde_with::{DurationMilliSeconds, serde_as};
 
 use crate::Game;
 
@@ -8,39 +10,21 @@ use crate::Game;
 ///
 /// Players that do not search ignore these. Build one with struct update
 /// syntax: `SearchLimits { depth: Some(8), ..SearchLimits::default() }`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+///
+/// In JSON, such as `{"move_time_ms":1000,"depth":8}`, a limit that is not set
+/// is left out, and the time is in whole milliseconds.
+#[serde_as]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct SearchLimits {
     /// The most time to spend on the move, or `None` for no limit.
+    #[serde_as(as = "Option<DurationMilliSeconds>")]
+    #[serde(rename = "move_time_ms", skip_serializing_if = "Option::is_none")]
     pub move_time: Option<Duration>,
-    /// The deepest search, in plies (one side's turn each, passes included),
-    /// or `None` for no limit.
+    /// The deepest search, in plies (one side's turn each), or `None` for no
+    /// limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
-}
-
-/// A prediction of the final margin, in points after komi. Positive favors the
-/// first player.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Score {
-    /// The predicted margin.
-    pub points: f32,
-    /// Whether this is certain to be the result of perfect play, and not an
-    /// estimate.
-    pub exact: bool,
-}
-
-/// What a player found when it searched for a move.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SearchReport {
-    /// How many plies ahead its last finished search looked. What the player
-    /// remembers from earlier moves can make it certain of the result early, so
-    /// this may be small.
-    pub depth: u32,
-    /// How many positions it searched, which can be none for the same reason.
-    pub nodes: u64,
-    /// How long it took.
-    pub time: Duration,
-    /// How it expects the game to end.
-    pub score: Score,
 }
 
 /// Why a player did not choose a move.
@@ -68,32 +52,56 @@ pub trait Player {
     /// A short name for logs and result tables.
     fn name(&self) -> &str;
 
-    /// Called before each new game, so that the player can get ready for `rules`
-    /// and drop anything it remembers from the previous game. Slow preparation
-    /// belongs here rather than in the first [`choose_move`](Self::choose_move),
-    /// whose time may be limited. Keep its result for later games under the same
-    /// rules. Does nothing by default.
-    fn new_game(&mut self, rules: Rules) -> Result<(), PlayerError> {
-        let _ = rules;
+    /// Called before each new game, so that the player can get ready and drop
+    /// anything it remembers from the previous game. Slow preparation belongs
+    /// here rather than in the first [`choose_move`](Self::choose_move), whose
+    /// time may be limited. Does nothing by default.
+    fn new_game(&mut self) -> Result<(), PlayerError> {
         Ok(())
     }
 
     /// Chooses a move for the side to move in `game`, or returns `Ok(None)`
     /// exactly when the game is already over.
     ///
-    /// A returned move must be legal in the current position: a pass
-    /// exactly when no placement is legal. Takes the whole [`Game`] rather
-    /// than just its position so that a player can reuse work from earlier
-    /// moves.
+    /// A returned move must be legal in the current position. Takes the whole
+    /// [`Game`] rather than just its position so that a player can reuse work
+    /// from earlier moves.
     fn choose_move(
         &mut self,
         game: &Game,
         limits: &SearchLimits,
-    ) -> Result<Option<Move>, PlayerError>;
+    ) -> Result<Option<Column>, PlayerError>;
+}
 
-    /// What the player found while choosing its last move, or `None` if it does
-    /// not say. A player that wraps another must pass this on.
-    fn last_search(&self) -> Option<SearchReport> {
-        None
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_are_written_in_milliseconds_and_read_back() {
+        let limits = SearchLimits {
+            move_time: Some(Duration::from_millis(1500)),
+            depth: Some(8),
+        };
+        let json = r#"{"move_time_ms":1500,"depth":8}"#;
+        assert_eq!(serde_json::to_string(&limits).unwrap(), json);
+        assert_eq!(serde_json::from_str::<SearchLimits>(json).unwrap(), limits);
+    }
+
+    #[test]
+    fn unset_limits_are_left_out() {
+        let none = SearchLimits::default();
+        assert_eq!(serde_json::to_string(&none).unwrap(), "{}");
+        assert_eq!(serde_json::from_str::<SearchLimits>("{}").unwrap(), none);
+    }
+
+    #[test]
+    fn unknown_limits_and_fractions_are_rejected() {
+        for json in [r#"{"nodes":1}"#, r#"{"move_time_ms":1.5}"#] {
+            assert!(
+                serde_json::from_str::<SearchLimits>(json).is_err(),
+                "{json}"
+            );
+        }
     }
 }

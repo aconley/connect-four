@@ -1,12 +1,13 @@
 //! Spawns the built binary and plays a whole game through its pipes.
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::{Command as Process, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use c4_protocol::Reply;
+use c4_core::Position;
+use c4_protocol::{Command, PROTOCOL_VERSION, Reply};
 
 /// How long to wait for one line from the engine before failing the test, so
 /// that a hung engine cannot hang CI.
@@ -14,7 +15,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[test]
 fn plays_a_whole_game_over_pipes() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_c4-engine"))
+    let mut child = Process::new(env!("CARGO_BIN_EXE_c4-engine"))
         .args(["--player", "random", "--seed", "7"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -32,65 +33,47 @@ fn plays_a_whole_game_over_pipes() {
         }
     });
 
-    // Sends a command and returns the reply lines, ending at the terminal one.
-    let mut send = |command: &str| -> Vec<Reply> {
-        writeln!(stdin, "{command}").unwrap();
+    // Sends a command and returns the reply.
+    let mut send = |command: &Command| -> Reply {
+        writeln!(stdin, "{}", serde_json::to_string(command).unwrap()).unwrap();
         stdin.flush().unwrap();
-        let mut replies = Vec::new();
-        loop {
-            let line = received
-                .recv_timeout(TIMEOUT)
-                .expect("engine hung up or timed out");
-            let reply = Reply::parse(&line).unwrap_or_else(|e| panic!("bad reply {line:?}: {e}"));
-            let terminal = reply.is_terminal();
-            replies.push(reply);
-            if terminal {
-                return replies;
-            }
-        }
+        let line = received
+            .recv_timeout(TIMEOUT)
+            .expect("engine hung up or timed out");
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("bad reply {line:?}: {e}"))
     };
 
-    assert_eq!(send("protocol 1"), [Reply::Protocol { version: 1 }]);
-    assert_eq!(send("rules topology=torus komi=2"), [Reply::Ok]);
-    let mut plies = 0;
-    loop {
-        let Some(Reply::Legal(moves)) = send("legal").pop() else {
-            panic!("legal did not answer with a legal reply");
+    let version = PROTOCOL_VERSION;
+    assert_eq!(send(&Command::Hello { version }), Reply::Hello { version });
+    assert_eq!(send(&Command::NewGame {}), Reply::Ready {});
+    let mut position = Position::new();
+    let mut moves = Vec::new();
+    let choose = |moves: &[_]| Command::Choose {
+        moves: moves.to_vec(),
+        limits: Default::default(),
+    };
+    while !position.is_over() {
+        let Reply::Move { column } = send(&choose(&moves)) else {
+            panic!("choose did not answer with a move");
         };
-        if moves.is_empty() {
-            break;
-        }
-        let Some(Reply::BestMove(mv)) = send("choose depth 1").pop() else {
-            panic!("choose did not answer with a bestmove");
-        };
-        assert!(moves.contains(&mv), "{mv} is not among {moves:?}");
-        assert_eq!(send(&format!("play {mv}")), [Reply::Ok]);
-        plies += 1;
-        assert!(plies <= 60, "the game does not end");
+        position.play(column).unwrap();
+        moves.push(column);
     }
-    assert!(plies > 0);
-    let choose = send("choose");
-    assert!(
-        matches!(choose[..], [Reply::Error { kind, .. }] if kind == c4_protocol::ErrorKind::GameOver)
-    );
-    let show = send("show");
-    assert_eq!(show.len(), 7, "six board lines then ok");
-    assert_eq!(show.last(), Some(&Reply::Ok));
+    assert!(matches!(send(&choose(&moves)), Reply::Error { .. }));
 
-    writeln!(stdin, "quit").unwrap();
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
 
 #[test]
-fn closing_stdin_without_quit_exits_cleanly() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_c4-engine"))
+fn closing_stdin_exits_cleanly() {
+    let mut child = Process::new(env!("CARGO_BIN_EXE_c4-engine"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    writeln!(stdin, "newgame").unwrap();
+    writeln!(stdin, r#"{{"command":"new-game"}}"#).unwrap();
     drop(stdin);
     // `wait` has no timeout, so wait on a helper thread.
     let (done, waited) = mpsc::channel();
@@ -102,12 +85,15 @@ fn closing_stdin_without_quit_exits_cleanly() {
         .recv_timeout(TIMEOUT)
         .expect("engine did not exit after stdin closed");
     assert!(output.status.success());
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "ok\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\"reply\":\"ready\"}\n"
+    );
 }
 
 #[test]
 fn an_unknown_player_is_a_usage_error_listing_the_choices() {
-    let output = Command::new(env!("CARGO_BIN_EXE_c4-engine"))
+    let output = Process::new(env!("CARGO_BIN_EXE_c4-engine"))
         .args(["--player", "minimax"])
         .output()
         .unwrap();
@@ -115,7 +101,7 @@ fn an_unknown_player_is_a_usage_error_listing_the_choices() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("minimax"), "{stderr}");
     assert!(
-        ["random", "greedy", "perfect", "easy", "medium", "hard"]
+        ["random", "greedy"]
             .iter()
             .all(|name| stderr.contains(name)),
         "{stderr}"
@@ -124,7 +110,7 @@ fn an_unknown_player_is_a_usage_error_listing_the_choices() {
 
 #[test]
 fn help_succeeds() {
-    let output = Command::new(env!("CARGO_BIN_EXE_c4-engine"))
+    let output = Process::new(env!("CARGO_BIN_EXE_c4-engine"))
         .arg("--help")
         .output()
         .unwrap();

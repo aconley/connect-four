@@ -1,12 +1,22 @@
 //! The `tournament` subcommand.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
-use c4_referee::{Standing, player_from_spec, run_tournament};
+use anyhow::{Context, bail};
+use c4_core::Side;
+use c4_referee::{
+    GameRecord, MAX_OPENING_MOVES, Standing, Termination, TournamentSettings, player_from_spec,
+    run_tournament,
+};
 use clap::Args;
+use clap::builder::RangedU64ValueParser;
 
-use crate::cli::{GameLog, SeriesOptions, describe_spec, print_table};
+use crate::cli::{DEFAULT_TIMEOUT_SECS, GameOptions, describe_spec};
 
 /// The options of `tournament`.
 #[derive(Args)]
@@ -28,34 +38,58 @@ pub struct TournamentArgs {
     )]
     games: u32,
 
+    /// How many random moves each game opens with, 0 to 6.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = 4,
+        value_parser = RangedU64ValueParser::<usize>::new().range(..=MAX_OPENING_MOVES as u64)
+    )]
+    opening_moves: usize,
+
     #[command(flatten)]
-    series: SeriesOptions,
+    game: GameOptions,
+
+    /// Slack for subprocess replies, in seconds. The handshake and getting ready
+    /// for a game get T; `choose` gets the movetime plus T, or no limit when
+    /// there is no movetime.
+    #[arg(long, value_name = "T", default_value_t = DEFAULT_TIMEOUT_SECS)]
+    timeout_secs: u64,
+
+    /// Seed for the random openings. It is also the base seed for built-in
+    /// players without their own: the first gets S, the second S+1, and so on.
+    #[arg(long, value_name = "S", default_value_t = 0)]
+    seed: u64,
+
+    /// Write one JSON object per game to PATH (JSON Lines).
+    #[arg(long, value_name = "PATH")]
+    log: Option<PathBuf>,
 }
 
 /// Runs the command. Succeeds with exit status 1 if a player failed.
-pub fn run(args: TournamentArgs) -> Result<ExitCode, String> {
-    let options = &args.series;
+pub fn run(args: TournamentArgs) -> anyhow::Result<ExitCode> {
+    let timeout = Duration::from_secs(args.timeout_secs);
     let mut players = Vec::new();
     for (spec, index) in args.players.iter().zip(0..) {
-        let seed = options.seed.wrapping_add(index);
-        players.push(player_from_spec(spec, seed, options.timeout())?);
+        let seed = args.seed.wrapping_add(index);
+        players.push(player_from_spec(spec, seed, timeout)?);
     }
     // The table and the log tell players apart by name.
     let mut names = HashSet::new();
     if let Some(player) = players.iter().find(|player| !names.insert(player.name())) {
-        return Err(format!(
+        bail!(
             "{} is listed twice; a built-in player can be listed again with another seed",
             player.name()
-        ));
+        );
     }
-    let mut log = GameLog::create(options)?;
-    let mut standings = run_tournament(
-        &mut players,
-        args.games,
-        options.game.rules(),
-        &options.game.limits(),
-        |record| log.add(record),
-    );
+    let mut log = GameLog::create(args.log.as_deref())?;
+    let settings = TournamentSettings {
+        games_per_pairing: args.games,
+        opening_moves: args.opening_moves,
+        seed: args.seed,
+        limits: args.game.limits(),
+    };
+    let mut standings = run_tournament(&mut players, &settings, |record| log.add(record));
     standings.sort_by(|a, b| b.elo.total_cmp(&a.elo));
     print_standings(&standings);
     log.finish()
@@ -63,25 +97,110 @@ pub fn run(args: TournamentArgs) -> Result<ExitCode, String> {
 
 fn print_standings(standings: &[Standing]) {
     print_table(
-        [
-            "player",
-            "Elo",
-            "wins",
-            "draws",
-            "losses",
-            "mistakes",
-            "points lost/move",
-        ],
-        standings.iter().map(|Standing { tally, elo, grade }| {
+        ["player", "Elo", "wins", "draws", "losses"],
+        standings.iter().map(|Standing { tally, elo }| {
             [
                 tally.name.clone(),
                 format!("{elo:+.0}"),
                 tally.wins.to_string(),
                 tally.draws.to_string(),
                 tally.losses.to_string(),
-                format!("{:.1}%", 100.0 * grade.mistake_rate()),
-                format!("{:.3}", grade.points_lost_per_placement()),
             ]
         }),
     );
+}
+
+/// Prints a table with its columns lined up: the first to the left, the others to the
+/// right.
+fn print_table<const COLUMNS: usize>(
+    header: [&str; COLUMNS],
+    rows: impl IntoIterator<Item = [String; COLUMNS]>,
+) {
+    let mut lines = vec![header.map(str::to_owned)];
+    lines.extend(rows);
+    let widths: [usize; COLUMNS] = std::array::from_fn(|column| {
+        let widths = lines.iter().map(|line| line[column].chars().count());
+        widths.max().unwrap_or(0)
+    });
+    for line in &lines {
+        print!("{:<width$}", line[0], width = widths[0]);
+        for (cell, width) in line.iter().zip(widths).skip(1) {
+            print!("  {cell:>width$}");
+        }
+        println!();
+    }
+}
+
+/// Follows the games of a tournament as they finish: writes them to the `--log`
+/// file, if there is one, and counts those that a player's failure ended.
+struct GameLog {
+    file: Option<BufWriter<File>>,
+    error: Option<std::io::Error>,
+    games: u32,
+    failures: u32,
+    /// Why the first of the `failures` happened.
+    first_failure: Option<String>,
+}
+
+impl GameLog {
+    /// Creates the file at `path`, if there is one.
+    fn create(path: Option<&Path>) -> anyhow::Result<Self> {
+        let file = match path {
+            Some(path) => {
+                let file = File::create(path)
+                    .with_context(|| format!("cannot create {}", path.display()))?;
+                Some(BufWriter::new(file))
+            }
+            None => None,
+        };
+        Ok(Self {
+            file,
+            error: None,
+            games: 0,
+            failures: 0,
+            first_failure: None,
+        })
+    }
+
+    /// Adds a finished game. If it cannot be written, [`finish`](Self::finish)
+    /// says so.
+    fn add(&mut self, record: &GameRecord) {
+        self.games += 1;
+        if record.termination == Termination::PlayerFailure {
+            self.failures += 1;
+            self.first_failure.get_or_insert_with(|| {
+                let loser = match record.winner {
+                    Some(Side::First) => &record.second,
+                    _ => &record.first,
+                };
+                let reason = record.reason.as_deref().unwrap_or("no reason given");
+                format!("{loser}: {reason}")
+            });
+        }
+        if let Some(file) = &mut self.file
+            && let Err(e) = serde_json::to_writer(&mut *file, record)
+                .map_err(std::io::Error::from)
+                .and_then(|()| writeln!(file))
+                .and_then(|()| file.flush())
+        {
+            self.error.get_or_insert(e);
+        }
+    }
+
+    /// Ends the command after its last game. Warns and returns exit status 1 if a
+    /// player failed.
+    fn finish(self) -> anyhow::Result<ExitCode> {
+        if let Some(e) = self.error {
+            return Err(e).context("cannot write the log");
+        }
+        if let Some(first_failure) = self.first_failure {
+            eprintln!(
+                "c4-referee: warning: a player failed in {} of {} games; a failed \
+                 subprocess forfeits every remaining game. The first failure was {first_failure}",
+                self.failures, self.games
+            );
+            return Ok(ExitCode::FAILURE);
+        }
+        Ok(ExitCode::SUCCESS)
+    }
 }

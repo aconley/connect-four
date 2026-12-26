@@ -2,18 +2,15 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command as Process, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use c4_core::{Move, Rules};
-use c4_players::{Game, Player, PlayerError, Score, SearchLimits, SearchReport};
-use c4_protocol::{ChooseLimits, Command, Info, PROTOCOL_VERSION, Reply};
+use c4_core::Column;
+use c4_players::{Game, Player, PlayerError, SearchLimits};
+use c4_protocol::{Command, PROTOCOL_VERSION, Reply};
+use serde::Serialize;
 use wait_timeout::ChildExt;
 
-/// The least time an engine gets to answer `rules`, because it may first have to
-/// get ready for the variant, as the perfect player does by solving it.
-const SETUP_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// How long an engine gets to end by itself after `quit`.
+/// How long an engine gets to end by itself after its input closes.
 const QUIT_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// An engine running as a child process, driven over its stdin and stdout
@@ -26,11 +23,10 @@ const QUIT_TIMEOUT: Duration = Duration::from_millis(500);
 /// [`PlayerError::Resigned`], and the engine stays usable.
 ///
 /// Replies are read on a helper thread and waited for with a timeout, so a
-/// stuck engine cannot hang the referee. On drop the engine gets `quit` and
-/// is reaped.
+/// stuck engine cannot hang the referee. On drop the engine's input is closed
+/// and the process is reaped.
 ///
-/// `reply_timeout` bounds the handshake and every command that does no
-/// searching, except that `rules` gets at least [`SETUP_TIMEOUT`]; `choose` is
+/// `reply_timeout` bounds `hello` and `new-game`; `choose` is
 /// allowed the move time plus `reply_timeout`, or unlimited time if the limits
 /// give no move time.
 #[derive(Debug)]
@@ -41,48 +37,10 @@ pub(crate) struct SubprocessPlayer {
     replies: Receiver<Result<Reply, String>>,
     failure: Option<String>,
     reply_timeout: Duration,
-    /// What the engine said while it carried out the last command.
-    progress: Progress,
-}
-
-/// The latest `info` line of each kind, if there was one.
-#[derive(Debug, Default)]
-struct Progress {
-    depth: Option<u32>,
-    nodes: Option<u64>,
-    time: Option<Duration>,
-    score: Option<Score>,
-}
-
-impl Progress {
-    fn update(&mut self, info: Info) {
-        match info {
-            Info::Depth(depth) => self.depth = Some(depth),
-            Info::Nodes(nodes) => self.nodes = Some(nodes),
-            Info::Time(millis) => self.time = Some(Duration::from_millis(millis)),
-            Info::Score(score) => {
-                let (points, exact) = match score {
-                    c4_protocol::Score::Exact(points) => (f32::from(points), true),
-                    c4_protocol::Score::Estimate(points) => (points, false),
-                };
-                self.score = Some(Score { points, exact });
-            }
-        }
-    }
-
-    /// The whole report, or `None` if any part of it is missing.
-    fn report(&self) -> Option<SearchReport> {
-        Some(SearchReport {
-            depth: self.depth?,
-            nodes: self.nodes?,
-            time: self.time?,
-            score: self.score?,
-        })
-    }
 }
 
 impl SubprocessPlayer {
-    /// Starts `program` with `args` and performs the `protocol 1` handshake.
+    /// Starts `program` with `args` and performs the `hello` handshake.
     /// The player is called `name` in logs.
     pub(crate) fn spawn(
         name: String,
@@ -108,7 +66,6 @@ impl SubprocessPlayer {
             replies,
             failure: None,
             reply_timeout,
-            progress: Progress::default(),
         };
         match player.shake_hands() {
             Ok(()) => Ok(player),
@@ -119,62 +76,55 @@ impl SubprocessPlayer {
 
     /// Checks that the engine speaks our version of the protocol.
     fn shake_hands(&mut self) -> Result<(), PlayerError> {
-        let hello = Command::Protocol {
+        let hello = Command::Hello {
             version: PROTOCOL_VERSION,
         };
         match self.exchange(&hello, Some(self.reply_timeout))? {
-            Reply::Protocol { version } if version == PROTOCOL_VERSION => Ok(()),
-            other => Err(self.fail(format!("handshake failed: engine replied `{other}`"))),
+            Reply::Hello { version } if version == PROTOCOL_VERSION => Ok(()),
+            other => Err(self.fail(format!("handshake failed: engine replied {}", json(&other)))),
         }
     }
 
-    /// Sends `command` and returns the terminal reply, keeping what `info`
-    /// lines before it say in `progress`. Without a `timeout` it waits as long as
-    /// the engine lives.
+    /// Sends `command` and returns the reply. Without a `timeout` it waits as
+    /// long as the engine lives.
     fn exchange(
         &mut self,
         command: &Command,
         timeout: Option<Duration>,
     ) -> Result<Reply, PlayerError> {
-        self.progress = Progress::default();
         if let Some(failure) = &self.failure {
             return Err(PlayerError::Failed(failure.clone()));
+        }
+        // Every command gets one line. Without this check, an extra line would be
+        // taken as the reply to this command.
+        match self.replies.try_recv() {
+            Ok(Ok(extra)) => {
+                return Err(self.fail(format!("the engine sent an extra line: {}", json(&extra))));
+            }
+            Ok(Err(message)) => return Err(self.fail(message)),
+            Err(_) => {}
         }
         let Some(stdin) = self.stdin.as_mut() else {
             return Err(self.fail("engine input is closed".to_owned()));
         };
-        if let Err(e) = writeln!(stdin, "{command}").and_then(|()| stdin.flush()) {
+        let line = json(command);
+        if let Err(e) = writeln!(stdin, "{line}").and_then(|()| stdin.flush()) {
             return Err(self.fail(format!("cannot write to engine: {e}")));
         }
-        let deadline = timeout.map(|t| Instant::now() + t);
-        loop {
-            match self.next_line(deadline) {
-                Ok(Ok(reply)) if reply.is_terminal() => return Ok(reply),
-                Ok(Ok(Reply::Info(info))) => self.progress.update(info),
-                Ok(Ok(_board)) => {}
-                Ok(Err(message)) => return Err(self.fail(message)),
-                Err(RecvTimeoutError::Timeout) => {
-                    let limit = timeout.unwrap_or_default();
-                    return Err(self.fail(format!("no reply to `{command}` within {limit:?}")));
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(self.fail("engine closed its output".to_owned()));
-                }
+        let reply = match timeout {
+            Some(timeout) => self.replies.recv_timeout(timeout),
+            None => self.replies.recv().map_err(RecvTimeoutError::from),
+        };
+        match reply {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(message)) => Err(self.fail(message)),
+            Err(RecvTimeoutError::Timeout) => {
+                let limit = timeout.unwrap_or_default();
+                Err(self.fail(format!("no reply to {line} within {limit:?}")))
             }
-        }
-    }
-
-    /// Waits for the engine's next line, until `deadline` if there is one.
-    fn next_line(
-        &self,
-        deadline: Option<Instant>,
-    ) -> Result<Result<Reply, String>, RecvTimeoutError> {
-        match deadline {
-            Some(deadline) => {
-                let time_left = deadline.saturating_duration_since(Instant::now());
-                self.replies.recv_timeout(time_left)
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(self.fail("engine closed its output".to_owned()))
             }
-            None => Ok(self.replies.recv()?),
         }
     }
 
@@ -187,13 +137,18 @@ impl SubprocessPlayer {
     }
 }
 
+/// A message of the protocol as its line.
+fn json(message: &impl Serialize) -> String {
+    serde_json::to_string(message).expect("a message always serializes")
+}
+
 /// Sends each line of an engine's output to `sender`, as a reply or as what is wrong with
 /// it, until the output ends or nobody listens.
 fn read_replies(stdout: ChildStdout, sender: &Sender<Result<Reply, String>>) {
     for line in BufReader::new(stdout).lines() {
         let reply = match line {
             Ok(line) if line.trim().is_empty() => continue,
-            Ok(line) => Reply::parse(&line).map_err(|e| format!("bad reply {line:?}: {e}")),
+            Ok(line) => serde_json::from_str(&line).map_err(|e| format!("bad reply {line:?}: {e}")),
             Err(e) => Err(format!("cannot read engine output: {e}")),
         };
         if sender.send(reply).is_err() {
@@ -208,62 +163,42 @@ impl Player for SubprocessPlayer {
         &self.name
     }
 
-    /// Sets the rules and starts a new game, as `rules ...` does.
-    fn new_game(&mut self, rules: Rules) -> Result<(), PlayerError> {
-        let timeout = self.reply_timeout.max(SETUP_TIMEOUT);
-        match self.exchange(&Command::Rules(rules), Some(timeout))? {
-            Reply::Ok => Ok(()),
-            other => Err(self.fail(format!("`rules` was answered with `{other}`"))),
+    fn new_game(&mut self) -> Result<(), PlayerError> {
+        match self.exchange(&Command::NewGame {}, Some(self.reply_timeout))? {
+            Reply::Ready {} => Ok(()),
+            other => Err(self.fail(format!("`new-game` was answered with {}", json(&other)))),
         }
     }
 
-    /// Asks the engine for a move in `game`: sends the whole move list with
-    /// `position moves`, then `choose` with `limits`, and waits for
-    /// `bestmove`. The move is not checked for
+    /// Asks the engine for a move in `game`: sends `choose` with the whole move
+    /// list and `limits`, and waits for the move. The move is not checked for
     /// legality. A finished game gives `Ok(None)` without asking the engine.
     fn choose_move(
         &mut self,
         game: &Game,
         limits: &SearchLimits,
-    ) -> Result<Option<Move>, PlayerError> {
+    ) -> Result<Option<Column>, PlayerError> {
         if game.is_over() {
-            self.progress = Progress::default();
             return Ok(None);
         }
-        let position = Command::Position {
+        let choose = Command::Choose {
             moves: game.moves().to_vec(),
+            limits: *limits,
         };
-        match self.exchange(&position, Some(self.reply_timeout))? {
-            Reply::Ok => {}
-            other => return Err(self.fail(format!("`position` was answered with `{other}`"))),
-        }
-        let choose = Command::Choose(ChooseLimits {
-            move_time: limits.move_time,
-            depth: limits.depth,
-        });
-        let timeout = limits.move_time.map(|t| t + self.reply_timeout);
+        let timeout = limits
+            .move_time
+            .map(|t| t.saturating_add(self.reply_timeout));
         match self.exchange(&choose, timeout)? {
-            Reply::BestMove(mv) => Ok(Some(mv)),
-            Reply::Resign => Err(PlayerError::Resigned),
-            other => Err(self.fail(format!("`choose` was answered with `{other}`"))),
+            Reply::Move { column } => Ok(Some(column)),
+            Reply::Resign {} => Err(PlayerError::Resigned),
+            other => Err(self.fail(format!("`choose` was answered with {}", json(&other)))),
         }
-    }
-
-    /// Needs the engine to send `info` lines with a depth, nodes, a time and a
-    /// score.
-    fn last_search(&self) -> Option<SearchReport> {
-        self.progress.report()
     }
 }
 
 impl Drop for SubprocessPlayer {
     fn drop(&mut self) {
-        if self.failure.is_none()
-            && let Some(mut stdin) = self.stdin.take()
-        {
-            let _ = writeln!(stdin, "{}", Command::Quit);
-        }
-        // Closing stdin also ends an engine that missed the `quit`.
+        // The end of its input tells the engine to end.
         self.stdin = None;
         if !matches!(self.child.wait_timeout(QUIT_TIMEOUT), Ok(Some(_))) {
             let _ = self.child.kill();

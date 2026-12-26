@@ -1,0 +1,19 @@
+[package]
+name = "c4-core"
+description = "Board types and rules for Connect 4"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_with = { version = "3.25.0", default-features = false, features = ["macros"] }
+thiserror = "2"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

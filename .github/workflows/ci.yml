@@ -21,45 +21,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      # Solving Connect 4 takes too long without optimization.
-      - run: cargo test --release -p c4-oracle -p c4-search --locked -- --include-ignored
+      # Counting millions of positions takes too long without optimization.
+      - run: cargo test --release -p c4-core --locked -- --ignored
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
-
-  ui:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ui
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
-      - run: npm run build
-
-  trainer:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: trainer
-    steps:
-      - uses: actions/checkout@v7
-      - run: pipx install uv==0.13.15
-      - run: uv sync --locked
-      - run: uv run ruff format --check
-      - run: uv run ruff check
-      - run: uv run --group modal mypy c4_trainer tests modal_app.py
-      - run: uv run pytest
-      # These need both languages: a net made in Python, run from Rust.
-      - run: rustup toolchain install
-        working-directory: .
-      - run: cargo test -p c4-az --test net_evaluator --locked -- --ignored
-        working-directory: .
-      - run: uv run python -m tests.check_learning

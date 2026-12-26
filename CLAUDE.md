@@ -1,27 +1,36 @@
 # Connect 4: working conventions
 
-Read [docs/plan.md](docs/plan.md) for scope. Each PR implements one numbered
-commit from its Commit plan.
+Read [the plan](https://claude.ai/artifact/5uHnPW33tymoPo1Mb9pPWU) (a Claude Doc)
+for scope. Each PR implements one numbered pull request from it. The project
+follows `aconley/british-squares`, which is finished, and copies from its `main`.
 
 ## Workflow
 
-- Version control is jj (colocated). One PR per planned commit; amend that
-  commit for review fixes. The maintainer merges; merge only when the
-  maintainer asks. To land a whole stack, make it linear on `main`, point every
-  PR at `main`, then fast-forward `main` to the top commit: GitHub marks each PR
-  merged and no merge commits are created.
-- Implementation defaults to Sonnet, with Opus for complex commits.
-- Target 200-400 lines of non-test code per commit, but logical cohesion beats
-  hitting the range.
+- Version control is jj (colocated). Code copied from British Squares is a commit
+  of its own, so that the new code can be read separately. Amend the commits of an
+  open PR for review fixes.
+- PRs that build on each other can be open together. The work stops for the
+  maintainer's review where the plan says so.
+- The maintainer merges; merge only when the maintainer asks. To land a whole
+  stack, make it linear on `main`, point every PR at `main`, then fast-forward
+  `main` to the top commit: GitHub marks each PR merged and no merge commits are
+  created.
+- Logical cohesion decides the size of a PR. Each ends with something to run or
+  look at.
 - Toolchain is pinned to stable via `rust-toolchain.toml`. CI runs fmt, clippy
   with `-D warnings`, tests, and `cargo doc --no-deps` with
   `RUSTDOCFLAGS="-D warnings"`.
 
-## Before opening or updating a PR (mandatory)
+## How each PR is made (mandatory)
 
-1. Reread the whole diff as someone new to the codebase.
-2. Run a fresh-context review, always on Opus (a subagent with model `opus`,
-   or `/code-review` on Opus), whichever model wrote the commit, with this
+1. Opus plans it: the types, the public API, the tests, and what to copy from
+   British Squares.
+2. A Sonnet subagent implements the plan. Opus implements the hard parts itself:
+   the solver, the Gumbel search, the PyO3 module, the training losses, and
+   anything else that seems particularly complex or hard to get right.
+3. Opus rereads the whole diff, as someone new to the codebase, and runs the
+   checks.
+4. Before the PR is opened, a fresh-context Opus subagent reviews it with this
    checklist:
    - Public API: is every `pub` item needed now? Prefer private, `pub(crate)`,
      or `impl Trait` returns over exposing named helper types.
@@ -30,18 +39,18 @@ commit from its Commit plan.
    - Efficiency: no redundant passes or work in hot or near-hot code; core code
      is performance-sensitive.
    - Cleverness: prefer explicit constructors and methods over non-obvious trait
-     impls (e.g. `Bitboard::from_squares`, not `FromIterator`).
+     impls (`from_moves`, not `FromIterator`).
    - Documentation: every `pub` item has a doc comment; conventions such as
      indexing are stated where they are defined.
+   - Structure, duplication and reinvented wheels: no code that exists twice, and
+     common, focused libraries instead of our own versions.
    - Tests: meaningful, cover edge cases, not just restating the
      implementation.
-3. Fix what the review finds.
-4. The PR description lists: the public API added or changed, line counts (code
-   vs tests), what the review caught and changed, and anything still uncertain.
+5. Fix what the review finds. The PR description lists: the public API added or
+   changed, line counts (code vs tests), what the review caught and changed, and
+   anything still uncertain.
 
-Small follow-up changes requested in the maintainer's review need only a reread
-plus CI; the full Opus review is for each PR's first version and any substantive
-rework.
+Small changes after the maintainer's review need only a reread and the checks.
 
 ## Commit messages and PR descriptions
 
@@ -63,19 +72,23 @@ text. Use the GitHub username `aconley` and the noreply address
 
 ## Code conventions
 
-- Squares are row-major: `index = 5 * row + col`, so a1 = 0, e1 = 4, a2 = 5,
-  e5 = 24. Rows 1-5, columns a-e; parsing is lowercase.
-- `unsafe` is forbidden. `Cargo.lock` is committed.
+- Commands in the documentation must also work in the fish shell: no
+  `(cd x && ...)`.
+- A move is a column, `1` to `7` from the left, in text and in JSON. In code,
+  columns and rows count from zero, and row 0 is the bottom one.
+- The bits of a `Bitboard` go up the columns: `bit = 7 * column + row`, with an
+  empty bit above each column. Only `Bitboard` knows this layout.
+- `unsafe` is forbidden. The PyO3 crate may allow it if its generated code needs
+  it; anywhere else, ask first, with a measured gain. `Cargo.lock` is committed.
+- Libraries define their errors with `thiserror`. Programs use `anyhow`.
 - Mark small, hot, non-generic methods in library crates `#[inline]`
   (cross-crate inlining). No `#[inline(always)]` without a benchmark.
 - `Display` and `Debug` output writes straight to the `Formatter`, without
   building intermediate strings.
-- Keep topology-specific logic (plane vs torus) behind the rules/topology types,
-  not scattered.
 
 ## Security
 
-- `c4-server` is for local play only: it listens on the loopback address and
+- The web server is for local play only: it listens on the loopback address and
   has no option to change that.
 - Text from the browser never becomes part of a command or markup, and becomes
   a file name only to find a static file inside the `--ui` directory. Parse
@@ -90,15 +103,13 @@ text. Use the GitHub username `aconley` and the noreply address
 
 ## Learned from review
 
-(Add a line here whenever the maintainer's review establishes a new convention.)
+(Add a line here whenever the maintainer's review establishes a new convention. The
+first ones come from British Squares.)
 
 - Bit operators on `Bitboard` are fine (the type name says bits).
-- Board layout (`index = 5 * row + col`) lives only in `Square`; other code goes
-  through it.
-- Name types by what they are for (`PlaneSymmetry`, `TorusSymmetry`), not by
-  mechanism or by number.
-- Avoid generic names for types and files: say what the thing is (`RulesPreset`,
-  not `Variant`; `self_play_examples.py`, not `examples.py`).
+- Name types by what they are for, not by mechanism or by number.
+- Avoid generic names for types and files: say what the thing is
+  (`self_play_examples.py`, not `examples.py`).
 - Python settings are pydantic models, read from files that name only what differs
   from the defaults.
 - Return a struct with named fields rather than a pair.
@@ -110,10 +121,10 @@ text. Use the GitHub username `aconley` and the noreply address
   pass, and reply on each GitHub comment with what changed.
 - GitHub comments are posted with the maintainer's token, so start each one
   with "🤖 **Claude:**" to show it is an agent's reply.
-- Test names say what is tested (`greedy_passes_when_no_placement_is_legal`),
+- Test names say what is tested (`greedy_blocks_a_win`),
   not `it_...`; split a test that checks several unrelated things.
 - Fallible interfaces return errors rather than panicking (e.g. `Player`
-  returns `Result<Option<Move>, PlayerError>`).
+  returns `Result<Option<Column>, PlayerError>`).
 - A stacked PR merged into a base branch that was already merged lands on a
   dead branch, not `main`. Before the maintainer merges, check each PR's base
   is `main` or an open PR's branch.

@@ -1,33 +1,49 @@
-//! Tests of whole tournaments, on British Donuts because it is solved at once.
+//! Tests of whole tournaments.
 
 use std::time::Duration;
 
-use c4_core::{Move, Rules, Square};
+use c4_core::Column;
 use c4_players::{Game, Player, PlayerError, SearchLimits};
-use c4_referee::{Standing, Termination, player_from_spec, run_tournament};
-
-const RULES: Rules = Rules::BRITISH_DONUTS;
+use c4_referee::{
+    GameRecord, Standing, Termination, TournamentSettings, player_from_spec, run_tournament,
+};
 
 fn players(specs: &[&str]) -> Vec<Box<dyn Player>> {
     let player = |spec: &&str| player_from_spec(spec, 0, Duration::from_secs(10)).unwrap();
     specs.iter().map(player).collect()
 }
 
-fn play(players: &mut [Box<dyn Player>], games_per_pair: u32) -> Vec<Standing> {
-    let limits = SearchLimits::default();
-    run_tournament(players, games_per_pair, RULES, &limits, |_| ())
+fn settings(games_per_pairing: u32) -> TournamentSettings {
+    TournamentSettings {
+        games_per_pairing,
+        opening_moves: 4,
+        seed: 0,
+        limits: SearchLimits::default(),
+    }
+}
+
+/// Runs a tournament and returns the standings and the games.
+fn play(
+    players: &mut [Box<dyn Player>],
+    settings: &TournamentSettings,
+) -> (Vec<Standing>, Vec<GameRecord>) {
+    let mut records = Vec::new();
+    let standings = run_tournament(players, settings, |record| records.push(record.clone()));
+    (standings, records)
+}
+
+fn opening(record: &GameRecord) -> &[Column] {
+    &record.moves[..record.opening_moves]
 }
 
 #[test]
 fn every_player_meets_every_other_and_moves_first_in_turn() {
-    let mut pairings = Vec::new();
-    let standings = run_tournament(
-        &mut players(&["random:1", "random:2", "random:3"]),
-        2,
-        RULES,
-        &SearchLimits::default(),
-        |record| pairings.push((record.first.clone(), record.second.clone())),
-    );
+    let mut players = players(&["random:1", "random:2", "random:3"]);
+    let (standings, records) = play(&mut players, &settings(2));
+    let mut pairings: Vec<_> = records
+        .iter()
+        .map(|record| (record.first.clone(), record.second.clone()))
+        .collect();
     pairings.sort();
     let expected = [(1, 2), (1, 3), (2, 1), (2, 3), (3, 1), (3, 2)];
     let expected = expected.map(|(a, b)| (format!("random:{a}"), format!("random:{b}")));
@@ -39,42 +55,78 @@ fn every_player_meets_every_other_and_moves_first_in_turn() {
 }
 
 #[test]
-fn stronger_players_get_higher_ratings_and_better_grades() {
-    let standings = play(&mut players(&["random", "hard", "greedy"]), 30);
-    let [random, hard, greedy] = &standings[..] else {
-        panic!("three players have three standings");
+fn both_games_of_a_pair_share_the_opening_and_swap_sides() {
+    // An odd number of games, so that the last pair has one game.
+    let mut players = players(&["random", "greedy"]);
+    let (_, records) = play(&mut players, &settings(7));
+    assert_eq!(records.len(), 7);
+    for pair in records.chunks(2) {
+        assert_eq!(pair[0].opening_moves, 4);
+        assert_eq!(pair[0].first, "random:0");
+        if let [first, second] = pair {
+            assert_eq!(opening(first), opening(second));
+            assert_eq!(
+                (&second.first, &second.second),
+                (&first.second, &first.first)
+            );
+        }
+    }
+    assert!(records.iter().any(|r| opening(r) != opening(&records[0])));
+}
+
+#[test]
+fn every_pairing_has_the_same_openings() {
+    let mut players = players(&["random:1", "random:2", "random:3"]);
+    let (_, records) = play(&mut players, &settings(4));
+    let openings: Vec<_> = records.iter().map(opening).collect();
+    assert_eq!(openings[..4], openings[4..8]);
+    assert_eq!(openings[..4], openings[8..]);
+}
+
+#[test]
+fn the_seeds_decide_the_tournament() {
+    let games = |seed| {
+        let settings = TournamentSettings {
+            seed,
+            ..settings(6)
+        };
+        play(&mut players(&["greedy:1", "random:2"]), &settings).1
+    };
+    assert_eq!(games(7), games(7));
+    assert_ne!(games(7), games(8));
+}
+
+#[test]
+fn greedy_rates_above_random_and_the_tallies_add_up() {
+    let games = 40;
+    let (standings, records) = play(&mut players(&["random", "greedy"]), &settings(games));
+    let [random, greedy] = &standings[..] else {
+        panic!("two players have two standings");
     };
     assert_eq!(random.tally.name, "random:0");
-    assert!(hard.elo > greedy.elo && greedy.elo > random.elo);
-    let points_lost = |s: &Standing| s.grade.points_lost_per_placement();
-    assert_eq!(points_lost(hard), 0.0);
-    assert!(points_lost(greedy) > 0.0);
-    assert!(points_lost(random) > points_lost(greedy));
+    assert!(greedy.elo > random.elo);
+    let (greedy, random) = (&greedy.tally, &random.tally);
+    assert_eq!(greedy.wins + greedy.draws + greedy.losses, games);
+    assert_eq!(greedy.wins, random.losses);
+    assert_eq!(greedy.losses, random.wins);
+    assert_eq!(greedy.draws, random.draws);
+    assert!(records.iter().all(|r| r.termination == Termination::Normal));
 }
 
 #[test]
-fn grades_go_to_the_right_player_whoever_moves_first() {
-    // An odd number of games, so that one pair ends on another turn than it began.
-    let standings = play(&mut players(&["perfect:1", "random", "perfect:2"]), 3);
-    assert_eq!(standings[0].grade.mistakes, 0);
-    assert!(standings[1].grade.mistakes > 0);
-    assert_eq!(standings[2].grade.mistakes, 0);
+#[should_panic(expected = "too many opening moves")]
+fn too_many_opening_moves_are_refused() {
+    let settings = TournamentSettings {
+        opening_moves: 7,
+        ..settings(2)
+    };
+    play(&mut players(&["random", "greedy"]), &settings);
 }
 
-#[test]
-fn a_draw_counts_the_same_for_both_players() {
-    // At the default komi, perfect play is a draw.
-    let standings = play(&mut players(&["perfect:1", "perfect:2"]), 4);
-    for standing in standings {
-        assert_eq!(standing.tally.draws, 4);
-        assert_eq!(standing.elo, 0.0);
-    }
-}
+/// Fails from the third move of the game on.
+struct FailsLate;
 
-/// Places one piece, and fails when it has to place another.
-struct FailsAtSecondMove;
-
-impl Player for FailsAtSecondMove {
+impl Player for FailsLate {
     fn name(&self) -> &str {
         "fails"
     }
@@ -83,25 +135,20 @@ impl Player for FailsAtSecondMove {
         &mut self,
         game: &Game,
         _limits: &SearchLimits,
-    ) -> Result<Option<Move>, PlayerError> {
+    ) -> Result<Option<Column>, PlayerError> {
         if game.moves().len() >= 2 {
             return Err(PlayerError::Failed("out of ideas".to_owned()));
         }
-        let square = game.position().legal_placements().iter().next();
-        Ok(square.map(|square: Square| Move::Place(square)))
+        Ok(game.position().legal_moves().next())
     }
 }
 
 #[test]
-fn a_player_that_fails_loses_and_its_moves_are_still_graded() {
+fn a_player_that_fails_loses() {
     let mut players = players(&["greedy"]);
-    players.push(Box::new(FailsAtSecondMove));
-    let mut endings = Vec::new();
-    let limits = SearchLimits::default();
-    let standings = run_tournament(&mut players, 2, RULES, &limits, |record| {
-        endings.push(record.termination)
-    });
+    players.push(Box::new(FailsLate));
+    let (standings, records) = play(&mut players, &settings(2));
+    let endings: Vec<_> = records.iter().map(|r| r.termination).collect();
     assert_eq!(endings, [Termination::PlayerFailure; 2]);
     assert_eq!(standings[1].tally.losses, 2);
-    assert_eq!(standings[1].grade.placements, 2);
 }

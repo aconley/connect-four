@@ -1,0 +1,19 @@
+[package]
+name = "c4-protocol"
+description = "The protocol between a Connect 4 engine and what drives it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+c4-core = { path = "../c4-core" }
+c4-players = { path = "../c4-players" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

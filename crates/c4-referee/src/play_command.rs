@@ -1,12 +1,11 @@
 //! The `play` subcommand: a human at the terminal against any player.
 
-use std::fs::OpenOptions;
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::io;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use c4_core::{Side, display_board};
+use anyhow::Context;
+use c4_core::Side;
 use c4_players::{Game, SearchLimits};
 use c4_referee::{GameRecord, Termination, play_game, player_from_spec};
 use clap::{Args, ValueEnum};
@@ -37,11 +36,6 @@ pub struct PlayArgs {
     /// Seed for a built-in opponent without its own.
     #[arg(long, value_name = "S", default_value_t = 0)]
     seed: u64,
-
-    /// Append the game to PATH as one JSON line (unlike `match`, which
-    /// overwrites its log).
-    #[arg(long, value_name = "PATH")]
-    log: Option<PathBuf>,
 }
 
 impl PlayArgs {
@@ -67,52 +61,34 @@ enum HumanSide {
 
 /// Runs the command, reading moves from stdin. Exits 0 once the game has
 /// been played, including when the human resigned.
-pub fn run(args: PlayArgs) -> Result<ExitCode, String> {
-    let (rules, limits) = (args.game.rules(), args.limits());
-    // Open the log first, so that a bad path fails before the game is played.
-    let mut log = match &args.log {
-        Some(path) => Some(
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .map_err(|e| format!("cannot open {}: {e}", path.display()))?,
-        ),
-        None => None,
-    };
+pub fn run(args: PlayArgs) -> anyhow::Result<ExitCode> {
+    let limits = args.limits();
     let mut opponent = player_from_spec(
         &args.opponent,
         args.seed,
         Duration::from_secs(DEFAULT_TIMEOUT_SECS),
     )?;
     let mut human = HumanPlayer::new(io::stdin().lock(), io::stdout());
+    let start = Game::new();
     let (record, human_side) = match args.side {
         HumanSide::First => {
-            let record = play_game(&mut human, opponent.as_mut(), rules, &limits);
+            let record = play_game(&mut human, opponent.as_mut(), &start, &limits);
             (record, Side::First)
         }
         HumanSide::Second => {
-            let record = play_game(opponent.as_mut(), &mut human, rules, &limits);
+            let record = play_game(opponent.as_mut(), &mut human, &start, &limits);
             (record, Side::Second)
         }
     };
     print_final_board(&record)?;
     println!("{}", describe_end(&record, human_side));
-    if let Some(file) = &mut log {
-        writeln!(file, "{}", record.to_json_line(false))
-            .map_err(|e| format!("cannot write the log: {e}"))?;
-    }
     Ok(ExitCode::SUCCESS)
 }
 
-fn print_final_board(record: &GameRecord) -> Result<(), String> {
-    let game = Game::from_moves(record.rules, record.moves.iter().copied())
-        .map_err(|e| format!("the record is inconsistent: {e}"))?;
-    let (first, second) = (
-        game.position().pieces(Side::First),
-        game.position().pieces(Side::Second),
-    );
-    println!("\n{}", display_board(first, second));
+fn print_final_board(record: &GameRecord) -> anyhow::Result<()> {
+    let game =
+        Game::from_moves(record.moves.iter().copied()).context("the record is inconsistent")?;
+    println!("\n{}", game.position());
     println!("X ({}) vs O ({})", record.first, record.second);
     Ok(())
 }
@@ -120,12 +96,9 @@ fn print_final_board(record: &GameRecord) -> Result<(), String> {
 /// Says how the game ended, to the human who played `human_side`.
 fn describe_end(record: &GameRecord, human_side: Side) -> String {
     match (record.termination, record.winner) {
-        (Termination::Normal, Some(winner)) => format!(
-            "Game over: {} wins by {} (margin {:+} for X).",
-            side_name(winner),
-            record.margin.unwrap_or(0).abs(),
-            record.margin.unwrap_or(0)
-        ),
+        (Termination::Normal, Some(winner)) => {
+            format!("Game over: {} wins.", side_name(winner))
+        }
         (Termination::Normal, None) => "Game over: a draw.".to_owned(),
         (Termination::Resigned, Some(winner)) if winner == human_side => {
             "Your opponent resigned. You win.".to_owned()
@@ -175,7 +148,6 @@ mod tests {
         let args = parse(&[]);
         assert!(matches!(args.side, HumanSide::First));
         assert_eq!(args.seed, 0);
-        assert!(args.log.is_none());
         assert_eq!(args.limits().move_time, Some(DEFAULT_MOVE_TIME));
         assert_eq!(args.limits().depth, None);
     }

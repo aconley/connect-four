@@ -1,15 +1,14 @@
-use c4_core::{IllegalMove, Move, Outcome, Position, Rules};
+use c4_core::{Column, IllegalMove, Outcome, Position};
 
-/// A game in progress: the rules, the moves played so far, and the current
-/// position.
+/// A game in progress: the moves played so far and the current position.
 ///
 /// Every move is checked for legality as it is played. The position before
 /// each move is kept on a stack, so [`undo`](Game::undo) is a pop rather than
-/// a replay. A [`Position`] is a few words, and a game has at most about 50
-/// moves, so the stack costs almost nothing.
-#[derive(Clone, Debug)]
+/// a replay. A [`Position`] is a few words, and a game has at most 42 moves,
+/// so the stack costs almost nothing.
+#[derive(Clone, Debug, Default)]
 pub struct Game {
-    moves: Vec<Move>,
+    moves: Vec<Column>,
     /// `positions_before_moves[i]` is the position before `moves[i]`.
     positions_before_moves: Vec<Position>,
     position: Position,
@@ -17,30 +16,18 @@ pub struct Game {
 
 impl Game {
     /// Starts a game with no moves played.
-    pub fn new(rules: Rules) -> Self {
-        Self {
-            moves: Vec::new(),
-            positions_before_moves: Vec::new(),
-            position: Position::new(rules),
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Starts a game and plays `moves` in order. Returns the error for the
     /// first illegal move, if any.
-    pub fn from_moves(
-        rules: Rules,
-        moves: impl IntoIterator<Item = Move>,
-    ) -> Result<Self, IllegalMove> {
-        let mut game = Self::new(rules);
-        for mv in moves {
-            game.play(mv)?;
+    pub fn from_moves(moves: impl IntoIterator<Item = Column>) -> Result<Self, IllegalMove> {
+        let mut game = Self::new();
+        for column in moves {
+            game.play(column)?;
         }
         Ok(game)
-    }
-
-    /// The rules the game is played under.
-    pub fn rules(&self) -> Rules {
-        self.position.rules()
     }
 
     /// The current position.
@@ -48,33 +35,33 @@ impl Game {
         &self.position
     }
 
-    /// The moves played so far, oldest first. Passes are included.
-    pub fn moves(&self) -> &[Move] {
+    /// The moves played so far, oldest first.
+    pub fn moves(&self) -> &[Column] {
         &self.moves
     }
 
-    /// Plays `mv` for the side to move, or returns an error and leaves the
-    /// game unchanged if it is illegal.
-    pub fn play(&mut self, mv: Move) -> Result<(), IllegalMove> {
+    /// Drops a piece into `column` for the side to move, or returns an error and
+    /// leaves the game unchanged if that is illegal.
+    pub fn play(&mut self, column: Column) -> Result<(), IllegalMove> {
         let before = self.position;
-        self.position.play(mv)?;
+        self.position.play(column)?;
         self.positions_before_moves.push(before);
-        self.moves.push(mv);
+        self.moves.push(column);
         Ok(())
     }
 
     /// Takes back the last move and returns it, or returns `None` at the
     /// start of the game.
-    pub fn undo(&mut self) -> Option<Move> {
-        let mv = self.moves.pop()?;
+    pub fn undo(&mut self) -> Option<Column> {
+        let column = self.moves.pop()?;
         self.position = self
             .positions_before_moves
             .pop()
             .expect("one position per move");
-        Some(mv)
+        Some(column)
     }
 
-    /// Whether neither side can place a piece.
+    /// Whether a side has four, or the board is full.
     pub fn is_over(&self) -> bool {
         self.position.is_over()
     }
@@ -91,45 +78,45 @@ mod tests {
 
     use super::*;
 
-    fn place(name: &str) -> Move {
-        Move::Place(name.parse().unwrap())
+    fn columns(names: &str) -> Vec<Column> {
+        names
+            .chars()
+            .map(|name| name.to_string().parse().unwrap())
+            .collect()
     }
 
     #[test]
     fn a_new_game_is_empty() {
-        let game = Game::new(Rules::BRITISH_SQUARES);
-        assert_eq!(game.rules(), Rules::BRITISH_SQUARES);
-        assert_eq!(*game.position(), Position::new(Rules::BRITISH_SQUARES));
+        let game = Game::new();
+        assert_eq!(*game.position(), Position::new());
         assert!(game.moves().is_empty());
         assert_eq!(game.outcome(), None);
     }
 
     #[test]
     fn moves_are_recorded_in_order() {
-        let mut game = Game::new(Rules::BRITISH_SQUARES);
-        game.play(place("a1")).unwrap();
-        game.play(place("e5")).unwrap();
-        assert_eq!(game.moves(), [place("a1"), place("e5")]);
+        let game = Game::from_moves(columns("45")).unwrap();
+        assert_eq!(game.moves(), columns("45"));
         assert_eq!(game.position().to_move(), Side::First);
     }
 
     #[test]
     fn an_illegal_move_is_rejected_and_changes_nothing() {
-        let mut game = Game::new(Rules::BRITISH_SQUARES);
-        let err = game.play(place("c3")).unwrap_err();
-        assert_eq!(err, IllegalMove(place("c3")));
-        assert_eq!(game.play(Move::Pass), Err(IllegalMove(Move::Pass)));
-        assert!(game.moves().is_empty());
-        assert_eq!(*game.position(), Position::new(Rules::BRITISH_SQUARES));
+        let mut game = Game::from_moves(columns("111111")).unwrap();
+        let before = *game.position();
+        let one = columns("1")[0];
+        assert_eq!(game.play(one), Err(IllegalMove(one)));
+        assert_eq!(game.moves(), columns("111111"));
+        assert_eq!(*game.position(), before);
     }
 
     #[test]
     fn undo_restores_each_earlier_position_exactly() {
-        let moves = ["a1", "e5", "c1", "a3"].map(place);
-        let mut game = Game::new(Rules::BRITISH_DONUTS);
+        let moves = columns("4453");
+        let mut game = Game::new();
         let mut snapshots = vec![*game.position()];
-        for mv in moves {
-            game.play(mv).unwrap();
+        for &column in &moves {
+            game.play(column).unwrap();
             snapshots.push(*game.position());
         }
         for (i, expected) in snapshots.iter().enumerate().rev().skip(1) {
@@ -141,28 +128,19 @@ mod tests {
     }
 
     #[test]
-    fn from_moves_replays_and_rejects_illegal_input() {
-        let moves = [place("a1"), place("e5")];
-        let game = Game::from_moves(Rules::BRITISH_SQUARES, moves).unwrap();
-        assert_eq!(game.moves(), moves);
-        let bad = Game::from_moves(Rules::BRITISH_SQUARES, [place("a1"), place("a1")]);
-        assert_eq!(bad.unwrap_err(), IllegalMove(place("a1")));
+    fn from_moves_rejects_illegal_input() {
+        let bad = Game::from_moves(columns("12121213"));
+        assert_eq!(bad.unwrap_err(), IllegalMove(columns("3")[0]));
     }
 
     #[test]
     fn the_outcome_appears_when_the_game_ends_and_goes_on_undo() {
-        // Play the first legal move each turn until the game ends.
-        let mut game = Game::new(Rules::BRITISH_DONUTS);
-        while !game.is_over() {
-            assert_eq!(game.outcome(), None);
-            let mv = match game.position().legal_placements().iter().next() {
-                Some(square) => Move::Place(square),
-                None => Move::Pass,
-            };
-            game.play(mv).unwrap();
-        }
-        assert_eq!(game.outcome(), game.position().outcome());
-        assert!(game.outcome().is_some());
+        let mut game = Game::from_moves(columns("121212")).unwrap();
+        assert!(!game.is_over());
+        assert_eq!(game.outcome(), None);
+        game.play(columns("1")[0]).unwrap();
+        assert!(game.is_over());
+        assert_eq!(game.outcome(), Some(Outcome::Win(Side::First)));
         assert!(game.undo().is_some());
         assert_eq!(game.outcome(), None);
     }

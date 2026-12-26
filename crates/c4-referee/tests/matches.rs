@@ -1,12 +1,12 @@
-//! End-to-end tests of matches, logs and subprocess players.
+//! End-to-end tests of single games, their records and subprocess players.
 
 use std::time::Duration;
 
-use c4_core::{Move, Outcome, Rules, Side, Square};
+use c4_core::{Column, Side};
 use c4_players::{Game, Player, PlayerError, SearchLimits};
-use c4_referee::{
-    GameRecord, LogParseError, Termination, play_game, player_from_spec, run_series,
-};
+use c4_referee::{GameRecord, Termination, play_game, player_from_spec};
+#[cfg(unix)]
+use c4_referee::{TournamentSettings, run_tournament};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -14,74 +14,14 @@ fn player(spec: &str, seed: u64) -> Box<dyn Player> {
     player_from_spec(spec, seed, TIMEOUT).unwrap()
 }
 
-fn series(rules: Rules, seed: u64, games: u32) -> (Vec<GameRecord>, [c4_referee::Tally; 2]) {
-    let mut a = player("greedy", seed);
-    let mut b = player("random", seed + 1);
-    let mut records = Vec::new();
-    let tallies = run_series(
-        a.as_mut(),
-        b.as_mut(),
-        games,
-        rules,
-        &SearchLimits::default(),
-        |r, _| records.push(r.clone()),
-    );
-    (records, tallies)
-}
-
-#[test]
-fn perfect_never_loses_at_fair_komi() {
-    let mut perfect = player("perfect", 0);
-    let mut greedy = player("greedy", 1);
-    let limits = SearchLimits::default();
-    // The players alternate who moves first.
-    let [perfect, _] = run_series(
-        perfect.as_mut(),
-        greedy.as_mut(),
-        20,
-        Rules::BRITISH_DONUTS,
-        &limits,
-        |_, _| (),
-    );
-    assert_eq!((perfect.wins + perfect.draws, perfect.losses), (20, 0));
-}
-
-#[test]
-fn greedy_beats_random_and_the_tallies_add_up() {
-    let games = 40;
-    let (records, [greedy, random]) = series(Rules::BRITISH_SQUARES, 1, games);
-    assert_eq!(records.len(), games as usize);
-    assert_eq!(greedy.wins + greedy.draws + greedy.losses, games);
-    assert_eq!(greedy.wins, random.losses);
-    assert_eq!(greedy.losses, random.wins);
-    assert_eq!(greedy.draws, random.draws);
-    assert!(greedy.wins > random.wins, "{greedy:?} vs {random:?}");
-    assert!(records.iter().all(|r| r.termination == Termination::Normal));
-}
-
-#[test]
-fn sides_alternate_between_games() {
-    let (records, _) = series(Rules::BRITISH_SQUARES, 0, 4);
-    let firsts: Vec<_> = records.iter().map(|r| r.first.as_str()).collect();
-    assert_eq!(firsts, ["greedy:0", "random:1", "greedy:0", "random:1"]);
-}
-
-#[test]
-fn a_series_is_reproducible_from_its_seeds() {
-    let (a, _) = series(Rules::BRITISH_DONUTS, 7, 6);
-    let (b, _) = series(Rules::BRITISH_DONUTS, 7, 6);
-    let (c, _) = series(Rules::BRITISH_DONUTS, 8, 6);
-    let moves = |records: &[GameRecord]| -> Vec<Vec<Move>> {
-        records.iter().map(|r| r.moves.clone()).collect()
-    };
-    assert_eq!(moves(&a), moves(&b));
-    assert_ne!(moves(&a), moves(&c));
+fn column(name: &str) -> Column {
+    name.parse().unwrap()
 }
 
 /// A player that misbehaves in a chosen way on every move.
 enum BadPlayer {
-    /// Plays the center, which the plane rules forbid as a first move.
-    CenterOpener,
+    /// Plays column 1, however full it is.
+    ColumnOne,
     /// Returns this error.
     Error(PlayerError),
     /// Returns no move, as if the game were over.
@@ -97,45 +37,47 @@ impl Player for BadPlayer {
         &mut self,
         _game: &Game,
         _limits: &SearchLimits,
-    ) -> Result<Option<Move>, PlayerError> {
+    ) -> Result<Option<Column>, PlayerError> {
         match self {
-            Self::CenterOpener => Ok(Some(Move::Place("c3".parse::<Square>().unwrap()))),
+            Self::ColumnOne => Ok(Some(column("1"))),
             Self::Error(error) => Err(error.clone()),
             Self::NoMove => Ok(None),
         }
     }
 }
 
-/// Plays `bad` against greedy on the plane, with `bad` on `bad_side`.
+/// Plays `bad` against greedy from an opening that fills column 1, with `bad` on
+/// `bad_side`.
 fn play_against_greedy(mut bad: BadPlayer, bad_side: Side) -> GameRecord {
     let mut good = player("greedy", 0);
     let limits = SearchLimits::default();
+    let mut opening = Game::from_moves(["1"; 6].map(column)).unwrap();
+    if bad_side == Side::Second {
+        opening.play(column("2")).unwrap();
+    }
     match bad_side {
-        Side::First => play_game(&mut bad, good.as_mut(), Rules::BRITISH_SQUARES, &limits),
-        Side::Second => play_game(good.as_mut(), &mut bad, Rules::BRITISH_SQUARES, &limits),
+        Side::First => play_game(&mut bad, good.as_mut(), &opening, &limits),
+        Side::Second => play_game(good.as_mut(), &mut bad, &opening, &limits),
     }
 }
 
 #[test]
 fn an_illegal_move_loses_with_a_reason() {
     for bad_side in [Side::First, Side::Second] {
-        let record = play_against_greedy(BadPlayer::CenterOpener, bad_side);
+        let record = play_against_greedy(BadPlayer::ColumnOne, bad_side);
         assert_eq!(record.termination, Termination::IllegalMove);
         assert_eq!(record.winner, Some(bad_side.other()));
-        assert_eq!(record.margin, None);
-        assert!(record.reason.unwrap().contains("c3"));
+        assert_eq!(record.moves.len(), record.opening_moves);
+        assert!(record.reason.unwrap().contains("illegal move 1"));
     }
 }
 
 #[test]
-fn a_resignation_loses_and_is_logged_as_resigned() {
+fn a_resignation_loses() {
     for bad_side in [Side::First, Side::Second] {
         let record = play_against_greedy(BadPlayer::Error(PlayerError::Resigned), bad_side);
         assert_eq!(record.termination, Termination::Resigned);
         assert_eq!(record.winner, Some(bad_side.other()));
-        let text = record.to_json_line(true);
-        assert!(text.contains(r#""termination":"resigned""#), "{text}");
-        assert_eq!(GameRecord::from_json_line(&text).unwrap(), record);
     }
 }
 
@@ -153,105 +95,41 @@ fn no_move_while_the_game_goes_on_is_a_player_failure() {
     let record = play_against_greedy(BadPlayer::NoMove, Side::Second);
     assert_eq!(record.termination, Termination::PlayerFailure);
     assert_eq!(record.winner, Some(Side::First));
-    assert_eq!(record.moves.len(), 1);
     assert!(record.reason.unwrap().contains("not over"));
 }
 
 #[test]
-fn log_lines_round_trip_and_replay_to_the_logged_result() {
-    for rules in [Rules::BRITISH_SQUARES, Rules::BRITISH_DONUTS] {
-        let (records, _) = series(rules, 3, 6);
-        for record in &records {
-            let text = record.to_json_line(false);
-            assert!(!text.contains('\n'));
-            let read = GameRecord::from_json_line(&text).unwrap();
-            // Without times, everything but `move_micros` survives.
-            let expected = GameRecord {
-                move_micros: Vec::new(),
-                ..record.clone()
-            };
-            assert_eq!(read, expected);
-            let game = Game::from_moves(rules, read.moves.iter().copied()).unwrap();
-            let winner = match game.outcome().unwrap() {
-                Outcome::Win(side) => Some(side),
-                Outcome::Draw => None,
-            };
-            assert_eq!(read.winner, winner);
-            assert_eq!(read.margin, Some(game.position().margin()));
-        }
-    }
-}
-
-#[test]
-fn per_move_times_are_logged_on_request() {
-    let (records, _) = series(Rules::BRITISH_SQUARES, 0, 1);
-    assert!(!records[0].to_json_line(false).contains("move_micros"));
-    let read = GameRecord::from_json_line(&records[0].to_json_line(true)).unwrap();
-    assert_eq!(read, records[0]);
-    assert_eq!(read.move_micros.len(), read.moves.len());
-}
-
-#[test]
-fn the_log_records_seeds_limits_and_a_version() {
-    let (records, _) = series(Rules::BRITISH_SQUARES, 4, 1);
-    assert_eq!(
-        (records[0].first.as_str(), records[0].second.as_str()),
-        ("greedy:4", "random:5")
-    );
-    let text = records[0].to_json_line(false);
-    assert!(text.contains(r#""v":1"#));
-    assert!(!text.contains("movetime_ms") && !text.contains("depth"));
-
-    let limits = SearchLimits {
-        move_time: Some(Duration::from_millis(250)),
-        depth: Some(3),
+fn a_record_is_written_with_its_documented_keys() {
+    let record = GameRecord {
+        first: "greedy:4".to_owned(),
+        second: "random:5".to_owned(),
+        limits: SearchLimits {
+            move_time: Some(Duration::from_millis(250)),
+            depth: None,
+        },
+        opening_moves: 1,
+        moves: vec![column("4"), column("3")],
+        winner: None,
+        termination: Termination::Normal,
+        reason: None,
     };
-    let mut a = player("greedy", 0);
-    let mut b = player("random", 1);
-    let record = play_game(a.as_mut(), b.as_mut(), Rules::BRITISH_SQUARES, &limits);
-    let text = record.to_json_line(false);
-    assert!(text.contains(r#""movetime_ms":250"#) && text.contains(r#""depth":3"#));
-    assert_eq!(GameRecord::from_json_line(&text).unwrap().limits, limits);
-}
-
-#[test]
-fn a_draw_logs_a_null_winner_and_a_failure_omits_the_margin() {
-    let mut draw = series(Rules::BRITISH_SQUARES, 0, 1).0.remove(0);
-    draw.winner = None;
-    assert!(draw.to_json_line(false).contains(r#""winner":null"#));
     assert_eq!(
-        GameRecord::from_json_line(&draw.to_json_line(false))
-            .unwrap()
-            .winner,
-        None
+        serde_json::to_string(&record).unwrap(),
+        r#"{"first":"greedy:4","second":"random:5","limits":{"move_time_ms":250},"opening_moves":1,"moves":["4","3"],"winner":null,"termination":"normal"}"#
     );
-
-    let record = play_against_greedy(BadPlayer::CenterOpener, Side::First);
-    let text = record.to_json_line(false);
-    assert!(!text.contains("margin") && text.contains("reason"));
-    assert_eq!(GameRecord::from_json_line(&text).unwrap(), record);
-}
-
-#[test]
-fn malformed_log_lines_are_rejected() {
-    let good = series(Rules::BRITISH_SQUARES, 0, 1).0[0].to_json_line(false);
-    assert!(GameRecord::from_json_line(&good).is_ok());
-    for bad in [
-        "",
-        "not json",
-        &good.replace(r#""v":1"#, r#""v":2"#),
-        &good.replace("plane", "sphere"),
-        &good.replace(r#""termination":"normal""#, r#""termination":"x""#),
-        &good.replacen("\"moves\":[\"", "\"moves\":[\"z9", 1),
-    ] {
-        assert!(GameRecord::from_json_line(bad).is_err(), "{bad}");
-    }
-}
-
-#[test]
-fn a_log_line_of_another_version_is_rejected_for_its_version() {
-    let error = GameRecord::from_json_line(r#"{"v":2,"termination":"timeout"}"#).unwrap_err();
-    assert!(matches!(error, LogParseError::Version(2)), "{error}");
+    let failed = GameRecord {
+        winner: Some(Side::Second),
+        termination: Termination::IllegalMove,
+        reason: Some("illegal move 1 at move 3".to_owned()),
+        ..record
+    };
+    let text = serde_json::to_string(&failed).unwrap();
+    assert!(
+        text.ends_with(
+            r#""winner":"second","termination":"illegal-move","reason":"illegal move 1 at move 3"}"#
+        ),
+        "{text}"
+    );
 }
 
 #[cfg(unix)]
@@ -259,44 +137,48 @@ fn a_log_line_of_another_version_is_rejected_for_its_version() {
 fn an_engine_that_exits_at_once_cannot_be_started() {
     let error = player_from_spec("cmd:true", 0, TIMEOUT).err().unwrap();
     // Depending on timing, the write fails or the read hits the end.
+    let error = error.to_string();
     assert!(
         error.contains("closed") || error.contains("cannot write"),
         "{error}"
     );
     let error = player_from_spec("cmd:/nonexistent/engine", 0, TIMEOUT)
         .err()
-        .unwrap();
+        .unwrap()
+        .to_string();
     assert!(error.contains("cannot start"), "{error}");
 }
+
+/// Writes a shell script that acts as an engine to a new directory, whose name
+/// has `name` in it, and returns the directory and the player spec. The path has a
+/// space, to check that quotes keep it together.
+#[cfg(unix)]
+fn script_engine(name: &str, body: &str) -> (std::path::PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("c4-referee {name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("engine.sh");
+    std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
+    let spec = format!("cmd:/bin/sh '{}'", script.display());
+    (dir, spec)
+}
+
+#[cfg(unix)]
+const SAY_HELLO: &str = "read line\necho '{\"reply\":\"hello\",\"version\":1}'\n";
 
 #[cfg(unix)]
 #[test]
 fn an_engine_that_dies_mid_match_forfeits_without_hanging() {
-    // A script that completes the handshake and then exits. Its path has a space, to
-    // check that quotes keep it together.
-    let dir = std::env::temp_dir().join(format!("c4-referee test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let script = dir.join("dying-engine.sh");
-    std::fs::write(&script, "#!/bin/sh\nread line\necho 'protocol 1'\n").unwrap();
-    let mut dying = player(&format!("cmd:/bin/sh '{}'", script.display()), 0);
+    // Completes the handshake and then exits.
+    let (dir, spec) = script_engine("dies", SAY_HELLO);
+    let mut dying = player(&spec, 0);
     let mut greedy = player("greedy", 0);
     let limits = SearchLimits::default();
-    let record = play_game(
-        dying.as_mut(),
-        greedy.as_mut(),
-        Rules::BRITISH_SQUARES,
-        &limits,
-    );
+    let record = play_game(dying.as_mut(), greedy.as_mut(), &Game::new(), &limits);
     assert_eq!(record.termination, Termination::PlayerFailure);
     assert_eq!(record.winner, Some(Side::Second));
     assert!(record.moves.is_empty());
     // Once failed, it keeps failing with the same reason.
-    let again = play_game(
-        dying.as_mut(),
-        greedy.as_mut(),
-        Rules::BRITISH_SQUARES,
-        &limits,
-    );
+    let again = play_game(dying.as_mut(), greedy.as_mut(), &Game::new(), &limits);
     assert_eq!(again.termination, Termination::PlayerFailure);
     assert_eq!(again.reason, record.reason);
     let _ = std::fs::remove_dir_all(dir);
@@ -305,29 +187,77 @@ fn an_engine_that_dies_mid_match_forfeits_without_hanging() {
 #[cfg(unix)]
 #[test]
 fn an_engine_that_answers_resign_resigns_and_stays_usable() {
-    let dir = std::env::temp_dir().join(format!("c4-referee-resign-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let script = dir.join("resigning-engine.sh");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nread line\necho 'protocol 1'\n\
-         while read line; do case \"$line\" in\n\
-         choose*) echo resign ;;\n\
-         quit) exit ;;\n\
-         *) echo ok ;;\n\
-         esac; done\n",
-    )
-    .unwrap();
-    let mut resigning = player(&format!("cmd:/bin/sh {}", script.display()), 0);
-    let mut greedy = player("greedy", 0);
-    let [resigner, _] = run_series(
-        resigning.as_mut(),
-        greedy.as_mut(),
-        2,
-        Rules::BRITISH_SQUARES,
-        &SearchLimits::default(),
-        |record, _| assert_eq!(record.termination, Termination::Resigned, "{record:?}"),
+    let body = format!(
+        "{SAY_HELLO}while read line; do case \"$line\" in\n\
+         *choose*) echo '{{\"reply\":\"resign\"}}' ;;\n\
+         *) echo '{{\"reply\":\"ready\"}}' ;;\n\
+         esac; done\n"
     );
-    assert_eq!(resigner.losses, 2);
+    let (dir, spec) = script_engine("resigns", &body);
+    let mut players = [player(&spec, 0), player("greedy", 0)];
+    let settings = TournamentSettings {
+        games_per_pairing: 2,
+        opening_moves: 0,
+        seed: 0,
+        limits: SearchLimits::default(),
+    };
+    let standings = run_tournament(&mut players, &settings, |record| {
+        assert_eq!(record.termination, Termination::Resigned, "{record:?}");
+    });
+    assert_eq!(standings[0].tally.losses, 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Checks that `result` is a failure whose reason contains `expected`.
+#[cfg(unix)]
+fn assert_fails_with<T: std::fmt::Debug>(result: Result<T, PlayerError>, expected: &str) {
+    assert!(
+        matches!(&result, Err(PlayerError::Failed(reason)) if reason.contains(expected)),
+        "{result:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_that_does_not_get_ready_in_time_fails() {
+    let (dir, spec) = script_engine("sleeps", &format!("{SAY_HELLO}exec sleep 30\n"));
+    let mut sleeping = player_from_spec(&spec, 0, Duration::from_secs(2)).unwrap();
+    assert_fails_with(
+        sleeping.new_game(),
+        "no reply to {\"command\":\"new-game\"}",
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_that_does_not_choose_in_time_fails() {
+    let body = format!("{SAY_HELLO}read line\necho '{{\"reply\":\"ready\"}}'\nexec sleep 30\n");
+    let (dir, spec) = script_engine("thinks", &body);
+    let mut thinking = player_from_spec(&spec, 0, Duration::from_secs(2)).unwrap();
+    thinking.new_game().unwrap();
+    let limits = SearchLimits {
+        move_time: Some(Duration::from_millis(100)),
+        ..SearchLimits::default()
+    };
+    assert_fails_with(thinking.choose_move(&Game::new(), &limits), "within 2.1s");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_that_sends_an_extra_line_fails() {
+    // Both lines are written at once, so the second is there when the first is read.
+    let body = format!(
+        "{SAY_HELLO}read line\nprintf '{{\"reply\":\"ready\"}}\\n{{\"reply\":\"resign\"}}\\n'\n\
+         exec sleep 30\n"
+    );
+    let (dir, spec) = script_engine("babbles", &body);
+    let mut babbling = player(&spec, 0);
+    babbling.new_game().unwrap();
+    // Give the thread that reads the lines time to pass on the second one.
+    std::thread::sleep(Duration::from_millis(200));
+    let choice = babbling.choose_move(&Game::new(), &SearchLimits::default());
+    assert_fails_with(choice, "extra line");
     let _ = std::fs::remove_dir_all(dir);
 }

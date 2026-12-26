@@ -3,15 +3,13 @@
 use std::future;
 use std::sync::Arc;
 
+use anyhow::Context;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use c4_players::RulesPreset;
-use clap::ValueEnum;
 
-use crate::analysis::Analyst;
-use crate::message::{ClientMessage, ServerMessage, Variant};
+use crate::message::{ClientMessage, ServerMessage};
 use crate::session::{Session, Settings};
 
 /// The longest message accepted, in bytes. A real one is far shorter, and a
@@ -58,29 +56,24 @@ fn is_local_page(headers: &HeaderMap) -> bool {
 /// Plays games with one browser until it disconnects.
 async fn serve(mut socket: WebSocket, settings: &Settings) -> Result<(), axum::Error> {
     let mut session: Option<Session> = None;
-    let mut analyst = Analyst::default();
     send(&mut socket, &welcome(settings)).await?;
     loop {
         let result = tokio::select! {
             message = socket.recv() => match message.transpose()? {
                 None => return Ok(()),
-                Some(Message::Text(text)) => {
-                    handle(&text, &mut session, &mut analyst, settings)
-                }
+                Some(Message::Text(text)) => handle(&text, &mut session, settings),
                 // Pings are answered by axum, and binary messages mean nothing.
                 Some(_) => continue,
             },
             () = next_engine_move(&mut session) => Ok(()),
-            () = analyst.solved() => Ok(()),
         };
         let reply = match (result, &session) {
-            (Ok(()), Some(session)) => {
-                let analysis = analyst.analyze(session.position());
-                ServerMessage::State(Box::new(session.state(analysis)))
-            }
+            (Ok(()), Some(session)) => ServerMessage::State(session.state()),
             // Not reached, since everything that succeeds needs a game.
             (Ok(()), None) => continue,
-            (Err(message), _) => ServerMessage::Error { message },
+            (Err(error), _) => ServerMessage::Error {
+                message: format!("{error:#}"),
+            },
         };
         send(&mut socket, &reply).await?;
     }
@@ -96,29 +89,20 @@ async fn next_engine_move(session: &mut Option<Session>) {
 }
 
 /// Carries out one message.
-fn handle(
-    text: &str,
-    session: &mut Option<Session>,
-    analyst: &mut Analyst,
-    settings: &Settings,
-) -> Result<(), String> {
-    let message = serde_json::from_str(text).map_err(|e| format!("bad message: {e}"))?;
+fn handle(text: &str, session: &mut Option<Session>, settings: &Settings) -> anyhow::Result<()> {
+    let message = serde_json::from_str(text).context("bad message")?;
     const NO_GAME: &str = "no game has been started";
     match message {
         ClientMessage::NewGame(setup) => {
             *session = Some(Session::new(setup, settings)?);
         }
-        ClientMessage::Play { square } => {
-            let session = session.as_mut().ok_or(NO_GAME)?;
-            session.play(square)?;
+        ClientMessage::Play { column } => {
+            let session = session.as_mut().context(NO_GAME)?;
+            session.play(column)?;
         }
         ClientMessage::Undo {} => {
-            let session = session.as_mut().ok_or(NO_GAME)?;
+            let session = session.as_mut().context(NO_GAME)?;
             session.undo()?;
-        }
-        ClientMessage::Analyze { on } => {
-            session.as_ref().ok_or(NO_GAME)?;
-            analyst.set_on(on);
         }
     }
     Ok(())
@@ -127,13 +111,6 @@ fn handle(
 fn welcome(settings: &Settings) -> ServerMessage {
     ServerMessage::Welcome {
         engines: settings.engines.iter().map(|e| e.name.clone()).collect(),
-        variants: RulesPreset::value_variants()
-            .iter()
-            .map(|preset| Variant {
-                topology: preset.rules().topology,
-                default_komi: preset.rules().komi,
-            })
-            .collect(),
     }
 }
 

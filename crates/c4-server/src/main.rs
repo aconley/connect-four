@@ -11,15 +11,14 @@
 //!
 //! - The server listens on the loopback address only, so other machines cannot
 //!   reach it, and [`connection`] refuses pages from other sites.
-//! - Every message is parsed into a type that can hold nothing but squares,
-//!   small numbers and names ([`message::ClientMessage`]).
+//! - Every message is parsed into a type that can hold nothing but columns and
+//!   names ([`message::ClientMessage`]).
 //! - Only the command line can say which program to run as an engine. The
 //!   browser sends a name, which must equal the name of one of those engines
 //!   and never becomes part of a command. No shell is involved.
 //! - The page may only load what this server serves
 //!   ([`CONTENT_SECURITY_POLICY`]).
 
-mod analysis;
 mod connection;
 mod engine;
 mod message;
@@ -31,6 +30,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::{Context, ensure};
 use axum::Router;
 use axum::http::{HeaderValue, header};
 use axum::routing::get;
@@ -68,42 +68,38 @@ struct Cli {
     /// Offer another engine besides the built-in ones (repeatable).
     ///
     /// SPEC is as in c4-referee: a built-in engine with a fixed seed, such as
-    /// `medium:7`, or `cmd:<command line>` for a program that speaks the engine
+    /// `greedy:7`, or `cmd:<command line>` for a program that speaks the engine
     /// protocol.
     #[arg(long = "engine", value_name = "NAME=SPEC", value_parser = parse_engine)]
     engines: Vec<EngineOption>,
 
     /// Time limit per engine move, in milliseconds.
-    ///
-    /// The first move of `perfect` can take longer: it solves the game when one
-    /// starts, which takes about ten seconds for Connect 4 and happens
-    /// once while the server runs.
     #[arg(long, value_name = "MS", default_value_t = 1000)]
     movetime: u64,
 
-    /// The least time for an engine move that does not follow a human's, in
+    /// The least time for an engine move that follows an engine's, in
     /// milliseconds.
     ///
-    /// This lets you follow the game when two engines play each other, or when
-    /// you can only pass.
+    /// This lets you follow the game when two engines play each other.
     #[arg(long, value_name = "MS", default_value_t = 500)]
     pace: u64,
 }
 
-fn parse_engine(text: &str) -> Result<EngineOption, String> {
-    match text.split_once('=') {
-        Some((name, spec)) if !name.is_empty() => Ok(EngineOption {
-            name: name.to_owned(),
-            spec: spec.to_owned(),
-        }),
-        _ => Err("expected NAME=SPEC".to_owned()),
-    }
+fn parse_engine(text: &str) -> anyhow::Result<EngineOption> {
+    let (name, spec) = text
+        .split_once('=')
+        .filter(|(name, _)| !name.is_empty())
+        .context("expected NAME=SPEC")?;
+    Ok(EngineOption {
+        name: name.to_owned(),
+        spec: spec.to_owned(),
+    })
 }
 
 /// The built-in engines followed by `extra`. Fails if two share a name or one
 /// cannot start, so that a mistake shows up now and not in the middle of a
 /// game.
-fn all_engines(extra: Vec<EngineOption>) -> Result<Vec<EngineOption>, String> {
+fn all_engines(extra: Vec<EngineOption>) -> anyhow::Result<Vec<EngineOption>> {
     // The page offers the first one as the opponent at the start.
     let mut engines: Vec<_> = BuiltInPlayer::all()
         .iter()
@@ -113,12 +109,14 @@ fn all_engines(extra: Vec<EngineOption>) -> Result<Vec<EngineOption>, String> {
         })
         .collect();
     for engine in extra {
-        if engines.iter().any(|other| other.name == engine.name) {
-            return Err(format!("two engines are named {:?}", engine.name));
-        }
+        ensure!(
+            engines.iter().all(|other| other.name != engine.name),
+            "two engines are named {:?}",
+            engine.name
+        );
         engine
             .build()
-            .map_err(|e| format!("engine {:?}: {e}", engine.name))?;
+            .with_context(|| format!("engine {:?}", engine.name))?;
         engines.push(engine);
     }
     Ok(engines)
@@ -128,14 +126,14 @@ fn all_engines(extra: Vec<EngineOption>) -> Result<Vec<EngineOption>, String> {
 async fn main() -> ExitCode {
     match run(Cli::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("c4-server: {message}");
+        Err(error) => {
+            eprintln!("c4-server: {error:#}");
             ExitCode::from(2)
         }
     }
 }
 
-async fn run(cli: Cli) -> Result<(), String> {
+async fn run(cli: Cli) -> anyhow::Result<()> {
     let settings = Settings {
         engines: all_engines(cli.engines)?,
         limits: SearchLimits {
@@ -166,8 +164,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         .with_state(Arc::new(settings));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, cli.port))
         .await
-        .map_err(|e| format!("cannot listen on port {}: {e}", cli.port))?;
-    let address = listener.local_addr().map_err(|e| e.to_string())?;
+        .with_context(|| format!("cannot listen on port {}", cli.port))?;
+    let address = listener.local_addr()?;
     println!("Listening on http://{address}");
-    axum::serve(listener, app).await.map_err(|e| e.to_string())
+    axum::serve(listener, app).await?;
+    Ok(())
 }

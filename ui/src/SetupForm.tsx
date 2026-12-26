@@ -1,22 +1,17 @@
 import { useState } from "react";
-import type { NewGame, Player, Side, Topology, Welcome } from "./messages";
-import { sideName, VARIANT_NAMES } from "./names";
-
-/** The most komi the form accepts: more than the board has squares is pointless. */
-const MAX_KOMI = 25;
+import type { NewGame, Player, Side, Welcome } from "./messages";
+import { sideName } from "./names";
 
 /** The game to start with: a human against the first engine. */
-export function defaultGame({ variants, engines }: Welcome): NewGame {
+export function defaultGame({ engines }: Welcome): NewGame {
   return {
     type: "new_game",
-    topology: variants[0]?.topology ?? "plane",
-    komi: variants[0]?.default_komi ?? 0,
     first: "human",
     second: engines[0] === undefined ? "human" : { engine: engines[0] },
   };
 }
 
-/** Chooses the variant, the players and the komi of the next game. */
+/** Chooses the players of the next game. */
 export function SetupForm({
   welcome,
   isEnabled,
@@ -27,38 +22,16 @@ export function SetupForm({
   onStart: (game: NewGame) => void;
 }) {
   const [setup, setSetup] = useState(() => defaultGame(welcome));
-  // The text of the komi field, which need not be a number while editing. It
-  // replaces `setup.komi`, which is only its initial value.
-  const [komi, setKomi] = useState(String(setup.komi));
-
-  function chooseVariant(topology: Topology) {
-    setSetup({ ...setup, topology });
-    const variant = welcome.variants.find((variant) => variant.topology === topology);
-    if (variant) setKomi(String(variant.default_komi));
-  }
 
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        onStart({ ...setup, komi: Number(komi) });
+        onStart(setup);
       }}
     >
       <fieldset disabled={!isEnabled}>
         <legend>New game</legend>
-        <label>
-          Variant
-          <select
-            value={setup.topology}
-            onChange={(event) => chooseVariant(event.target.value as Topology)}
-          >
-            {welcome.variants.map(({ topology }) => (
-              <option key={topology} value={topology}>
-                {VARIANT_NAMES[topology]}
-              </option>
-            ))}
-          </select>
-        </label>
         <PlayerSelect
           side="first"
           player={setup.first}
@@ -71,17 +44,6 @@ export function SetupForm({
           engines={welcome.engines}
           onChange={(second) => setSetup({ ...setup, second })}
         />
-        <label>
-          Komi for {sideName("second")}
-          <input
-            type="number"
-            required
-            min={-MAX_KOMI}
-            max={MAX_KOMI}
-            value={komi}
-            onChange={(event) => setKomi(event.target.value)}
-          />
-        </label>
         <button type="submit">Start</button>
       </fieldset>
     </form>

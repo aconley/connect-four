@@ -1,242 +1,188 @@
-import type { GameState, Side, Square } from "./messages";
+import type { CSSProperties } from "react";
+import type { Column, GameState, Side } from "./messages";
 import { sideName } from "./names";
 
-const SIZE = 5;
-/** The width of a square in SVG units. */
+const COLUMNS = 7;
+const ROWS = 6;
+/** The width and height of a cell in SVG units. */
 const CELL = 100;
+/** The radius of a hole in the panel. */
+const HOLE = 40;
+const WIDTH = COLUMNS * CELL;
+const BOARD_HEIGHT = ROWS * CELL;
+/** The height of the strip below the board with the column numbers. */
+const LABELS = 60;
 
-/** One square as drawn; on the torus some squares are drawn twice. */
-interface Cell {
-  square: Square;
-  /** Where to draw it: columns from the left and rows from the bottom, from 0. */
-  col: number;
-  row: number;
-  /** Whether this is a second copy, beyond the edge where the board wraps. */
-  isCopy: boolean;
+/** Where the middle of a row is, from the top. Row 0 is the bottom one. */
+function middleOf(row: number): number {
+  return (ROWS - 1 - row) * CELL + CELL / 2;
 }
 
-function squareName(col: number, row: number): Square {
-  return `${"abcde"[col]}${row + 1}`;
+/** A circle as part of a path. */
+function circlePath(x: number, y: number, r: number): string {
+  return `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
 }
 
-function boardCells(): Cell[] {
-  const cells: Cell[] = [];
-  for (let row = 0; row < SIZE; row++) {
-    for (let col = 0; col < SIZE; col++) {
-      cells.push({ square: squareName(col, row), col, row, isCopy: false });
-    }
-  }
-  return cells;
-}
+/** The front of the board: a rectangle with a hole for each cell. */
+const PANEL = [
+  `M16 0H${WIDTH - 16}Q${WIDTH} 0 ${WIDTH} 16V${BOARD_HEIGHT - 16}`,
+  `Q${WIDTH} ${BOARD_HEIGHT} ${WIDTH - 16} ${BOARD_HEIGHT}H16`,
+  `Q0 ${BOARD_HEIGHT} 0 ${BOARD_HEIGHT - 16}V16Q0 0 16 0Z`,
+  ...Array.from({ length: COLUMNS * ROWS }, (_, i) =>
+    circlePath((i % COLUMNS) * CELL + CELL / 2, middleOf(Math.floor(i / COLUMNS)), HOLE),
+  ),
+].join("");
 
 /**
- * The copies around the edge of the torus: each edge square again beyond the
- * opposite edge, next to the squares it touches there.
- */
-function copiedCells(): Cell[] {
-  const last = SIZE - 1;
-  const cells: Cell[] = [];
-  for (let i = 0; i < SIZE; i++) {
-    cells.push(
-      { square: squareName(last, i), col: -1, row: i, isCopy: true },
-      { square: squareName(0, i), col: SIZE, row: i, isCopy: true },
-      { square: squareName(i, last), col: i, row: -1, isCopy: true },
-      { square: squareName(i, 0), col: i, row: SIZE, isCopy: true },
-    );
-  }
-  return cells;
-}
-
-const PLANE_CELLS = boardCells();
-const TORUS_CELLS = [...copiedCells(), ...PLANE_CELLS];
-
-/**
- * The board, with row 5 at the top. Calls `onPlay` with a legal square; without
- * `onPlay` it only shows the game. With `showControl` it also colors the empty
- * squares where only one side can still place. With `showValues` it shows what each
- * move is worth, once the server has said so.
+ * The board, with the columns numbered below it. Calls `onPlay` with a legal
+ * column; without `onPlay` it only shows the game.
  */
 export function Board({
   game,
-  showControl,
-  showValues,
   onPlay,
 }: {
   game: GameState;
-  showControl: boolean;
-  showValues: boolean;
-  onPlay: ((square: Square) => void) | undefined;
+  onPlay: ((column: Column) => void) | undefined;
 }) {
-  const isTorus = game.topology === "torus";
-  const cells = isTorus ? TORUS_CELLS : PLANE_CELLS;
-  // The torus needs room for the copies on every side.
-  const margin = isTorus ? CELL : 0;
-  const width = SIZE * CELL + 2 * margin;
-  const lastMove = game.moves.findLast((move) => move !== "pass");
-  const legal = new Set(game.legal);
+  const lastMove = game.moves.at(-1);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset cannot hold SVG shapes
     <svg
       className="board"
-      viewBox={`${-margin} ${-margin} ${width} ${width}`}
+      viewBox={`0 0 ${WIDTH} ${BOARD_HEIGHT + LABELS}`}
       role="group"
       aria-label="Board"
     >
-      {cells.map((cell) => (
-        <BoardSquare
-          key={`${cell.col},${cell.row}`}
-          cell={cell}
-          piece={pieceOn(game, cell.square)}
-          controller={showControl ? controllerOf(game, cell.square) : null}
-          value={showValues ? moveValue(game, cell.square) : null}
-          isLastMove={cell.square === lastMove}
-          isBlocked={game.status.kind === "human_turn" && !legal.has(cell.square)}
-          onPlay={
-            onPlay && legal.has(cell.square) && !cell.isCopy
-              ? () => onPlay(cell.square)
-              : undefined
-          }
-        />
-      ))}
+      {/* Behind the panel, so that a falling piece is seen through the holes. */}
+      <g>
+        {game.board.map((pieces, column) =>
+          pieces.map((side, row) => (
+            <circle
+              // A piece keeps its element while it stays where it is, so only a
+              // new one falls.
+              // biome-ignore lint/suspicious/noArrayIndexKey: the cell is the identity
+              key={`${column},${row}`}
+              className={`piece ${side}`}
+              cx={column * CELL + CELL / 2}
+              cy={middleOf(row)}
+              // A little larger than the hole, so that no gap shows.
+              r={HOLE + 3}
+              // It starts just above the board.
+              style={{ "--drop": `${-(ROWS - row) * CELL}px` } as CSSProperties}
+            />
+          )),
+        )}
+      </g>
+      <path className="panel" d={PANEL} fillRule="evenodd" />
+      {game.board.map((pieces, index) => {
+        const column = String(index + 1);
+        return (
+          <BoardColumn
+            key={column}
+            column={column}
+            pieces={pieces}
+            winningRows={game.winning_cells
+              .filter((cell) => cell.column === column)
+              .map((cell) => cell.row)}
+            isLastMove={column === lastMove}
+            toMove={game.to_move}
+            onPlay={
+              onPlay && game.legal.includes(column) ? () => onPlay(column) : undefined
+            }
+          />
+        );
+      })}
     </svg>
   );
 }
 
-function pieceOn(game: GameState, square: Square): Side | null {
-  if (game.pieces.first.includes(square)) return "first";
-  if (game.pieces.second.includes(square)) return "second";
-  return null;
-}
-
-/** The side that alone can still place on a square, if there is one. */
-function controllerOf(game: GameState, square: Square): Side | null {
-  if (game.control.first.includes(square)) return "first";
-  if (game.control.second.includes(square)) return "second";
-  return null;
-}
-
-/** What a move is worth to the side that makes it. */
-interface Value {
-  /** How many points ahead that side ends up, or behind if negative. */
-  lead: number;
-  /** Whether no other move is better. */
-  isBest: boolean;
-}
-
-/** What placing on a square is worth, if that is legal and known. */
-function moveValue({ analysis, to_move }: GameState, square: Square): Value | null {
-  if (analysis?.kind !== "solved") return null;
-  const move = analysis.moves.find((move) => move.square === square);
-  if (!move) return null;
-  return {
-    // Subtracting from 0 avoids a negative zero.
-    lead: to_move === "first" ? move.margin : 0 - move.margin,
-    isBest: move.margin === analysis.margin,
-  };
-}
-
-/** A lead with its sign: `+1`, `0` or `−2`. */
-function formatLead(lead: number): string {
-  if (lead === 0) return "0";
-  return lead > 0 ? `+${lead}` : `−${-lead}`;
-}
-
-interface SquareProps {
-  cell: Cell;
-  piece: Side | null;
-  /** Whose color to show, or null for neither. */
-  controller: Side | null;
-  /** The value to show, or null for none. */
-  value: Value | null;
+/**
+ * What lies in front of the panel in one column: the marks on its pieces, its
+ * number, and the area that is clicked.
+ */
+function BoardColumn({
+  column,
+  pieces,
+  winningRows,
+  isLastMove,
+  toMove,
+  onPlay,
+}: {
+  column: Column;
+  pieces: Side[];
+  winningRows: number[];
   isLastMove: boolean;
-  /** Whether the human to move may not place here. */
-  isBlocked: boolean;
-  /** Places a piece here, or undefined if that is not possible now. */
+  toMove: Side;
+  /** Drops a piece here, or undefined if that is not possible now. */
   onPlay: (() => void) | undefined;
-}
-
-function BoardSquare(props: SquareProps) {
-  const { cell, piece, value, onPlay } = props;
-  const shared = {
-    className: squareClasses(props),
-    transform: `translate(${cell.col * CELL} ${(SIZE - 1 - cell.row) * CELL})`,
-    "aria-label": squareLabel(props),
-  };
-  const contents = (
-    <>
-      <rect x={2} y={2} width={CELL - 4} height={CELL - 4} rx={8} />
-      <text x={10} y={25}>
-        {cell.square}
-      </text>
-      {piece && <Piece side={piece} />}
-      {value && (
-        <text x={50} y={66} className={value.isBest ? "value best" : "value"}>
-          {formatLead(value.lead)}
-        </text>
-      )}
-    </>
+}) {
+  const names = pieces.map(
+    (side, row) => sideName(side) + (winningRows.includes(row) ? " (winning)" : ""),
   );
-  if (!onPlay) {
-    return (
-      // biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: <g> is not interactive
-      <g
-        {...shared}
-        role="img"
-        // Keeps the keyboard focus on a square that has just been played.
-        tabIndex={cell.isCopy ? undefined : -1}
-        aria-hidden={cell.isCopy}
-      >
-        {contents}
-      </g>
-    );
-  }
+  const contents = [names.join(", ") || "empty"];
+  if (isLastMove) contents.push("last move");
+  const label = `${onPlay ? "Play column" : "Column"} ${column}: ${contents.join(", ")}`;
   return (
-    // biome-ignore lint/a11y/useSemanticElements: SVG has no button element
+    // The same element whether or not it is a button, so that the keyboard
+    // focus stays on a column after a move.
+    // biome-ignore lint/a11y/noStaticElementInteractions: it has handlers only as a button
     <g
-      {...shared}
-      role="button"
-      tabIndex={0}
-      onClick={onPlay}
+      className={onPlay ? "column playable" : "column"}
+      transform={`translate(${(Number(column) - 1) * CELL} 0)`}
+      role={onPlay ? "button" : "img"}
+      tabIndex={onPlay ? 0 : -1}
+      aria-label={label}
+      onClick={(event) => {
+        // An engine can answer between the clicks of a double-click, so the
+        // second one would play another turn. `detail` counts them.
+        if (event.detail <= 1) onPlay?.();
+      }}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
+        if (!onPlay || (event.key !== "Enter" && event.key !== " ")) return;
         event.preventDefault();
-        onPlay();
+        // A key that is held down plays only once.
+        if (!event.repeat) onPlay();
       }}
     >
-      {contents}
+      {/* Set in from the edges, so that the focus ring is not cut off. */}
+      <rect
+        className="hit"
+        x={3}
+        y={3}
+        width={CELL - 6}
+        height={BOARD_HEIGHT + LABELS - 6}
+        rx={8}
+      />
+      {onPlay && (
+        <circle
+          className={`landing ${toMove}`}
+          cx={CELL / 2}
+          cy={middleOf(pieces.length)}
+          r={HOLE - 4}
+        />
+      )}
+      {winningRows.map((row) => (
+        <circle
+          key={row}
+          className="winning"
+          cx={CELL / 2}
+          cy={middleOf(row)}
+          r={HOLE + 3}
+        />
+      ))}
+      {isLastMove && pieces.length > 0 && (
+        <circle
+          // A new element for each piece, so that the mark waits for it to fall.
+          key={pieces.length}
+          className="last-move"
+          cx={CELL / 2}
+          cy={middleOf(pieces.length - 1)}
+          r={11}
+        />
+      )}
+      <text x={CELL / 2} y={BOARD_HEIGHT + 42}>
+        {column}
+      </text>
     </g>
   );
-}
-
-function squareClasses(props: SquareProps): string {
-  const { cell, piece, controller, isLastMove, isBlocked, onPlay } = props;
-  const classes = ["square"];
-  if (cell.isCopy) classes.push("copy");
-  if (isLastMove) classes.push("last-move");
-  if (isBlocked && !piece) classes.push("blocked");
-  if (onPlay) classes.push("playable");
-  if (controller) classes.push(`only-${controller}`);
-  return classes.join(" ");
-}
-
-/** What a screen reader says for a square. */
-function squareLabel(props: SquareProps): string {
-  const { cell, piece, controller, value, isLastMove, onPlay } = props;
-  const parts = [
-    onPlay
-      ? `Play ${cell.square}`
-      : `${cell.square}: ${piece ? sideName(piece) : "empty"}`,
-  ];
-  if (controller) parts.push(`only ${sideName(controller)} can play`);
-  if (value) parts.push(`worth ${formatLead(value.lead)}`);
-  if (value?.isBest) parts.push("best");
-  if (isLastMove) parts.push("last move");
-  return parts.join(", ");
-}
-
-function Piece({ side }: { side: Side }) {
-  if (side === "first") {
-    return <path className="piece first" d="M32 34 L68 70 M68 34 L32 70" />;
-  }
-  return <circle className="piece second" cx={50} cy={52} r={20} />;
 }

@@ -1,10 +1,24 @@
 # Connect 4
 
-Connect 4 engine in Rust, on the way to an AlphaZero-style player that learns the game by playing against itself. So far it has the rules, two simple players, and a referee that runs tournaments. It follows [British Squares](https://github.com/aconley/british-squares), and starts from parts of it.
+Connect 4 engine in Rust, on the way to an AlphaZero-style player that learns the game by playing against itself. So far it has the rules, two simple players, a page to play on, and a referee that runs tournaments. It follows [British Squares](https://github.com/aconley/british-squares), and starts from parts of it.
+
+## Play in the browser
+
+With Rust and a current [Node.js](https://nodejs.org) (24 or later, with npm 11.10 or later) installed:
+
+```sh
+npm --prefix ui ci
+npm --prefix ui run build
+cargo run --release -p c4-server
+```
+
+Then open <http://localhost:8080> and click a column to drop a piece there. Either side can be you or an engine. To play against another program that speaks the engine protocol, offer it to the page with `cargo run --release -p c4-server -- --engine "NAME=cmd:<command line>"`; `--help` lists the other options.
+
+While working on the page, leave the server running and use `npm run dev` in `ui/`, which reloads as you edit.
 
 ## Play in the terminal
 
-With Rust installed:
+This needs only Rust:
 
 ```sh
 cargo run --release -p c4-referee -- play --opponent greedy

@@ -88,26 +88,12 @@ impl Browser {
         self.receive()
     }
 
-    fn new_game(&mut self, topology: &str, first: Value, second: Value) -> Value {
-        self.send(json!({
-            "type": "new_game", "topology": topology, "komi": 2, "first": first, "second": second,
-        }))
+    fn new_game(&mut self, first: Value, second: Value) -> Value {
+        self.send(json!({"type": "new_game", "first": first, "second": second}))
     }
 
-    fn play(&mut self, square: &str) -> Value {
-        self.send(json!({"type": "play", "square": square}))
-    }
-
-    fn analyze(&mut self, on: bool) -> Value {
-        self.send(json!({"type": "analyze", "on": on}))
-    }
-
-    /// Receives states until the game is solved.
-    fn wait_for_analysis(&mut self, mut state: Value) -> Value {
-        while state["analysis"]["kind"] == "solving" {
-            state = self.receive();
-        }
-        state
+    fn play(&mut self, column: &str) -> Value {
+        self.send(json!({"type": "play", "column": column}))
     }
 
     fn undo(&mut self) -> Value {
@@ -122,7 +108,7 @@ impl Browser {
         state
     }
 
-    /// Plays the first legal square for every human turn until the game ends.
+    /// Plays the first legal column for every human turn until the game ends.
     fn play_to_the_end(&mut self, state: Value) -> Value {
         let mut state = self.wait_for_engines(state);
         while state["status"]["kind"] == "human_turn" {
@@ -171,8 +157,8 @@ impl Drop for TestPage {
 }
 
 /// An engine written as a shell script: it answers `choose` by running
-/// `on_choose`, which can read `$rules` and `$moves` (the arguments of those
-/// commands), and any other command properly. The file is deleted on drop.
+/// `on_choose`, which can read the command in `$line`, and any other command
+/// properly. The file is deleted on drop.
 #[cfg(unix)]
 struct ScriptedEngine {
     path: PathBuf,
@@ -185,10 +171,11 @@ impl ScriptedEngine {
         let name = format!("c4-server-{test}-{}.sh", std::process::id());
         let path = std::env::temp_dir().join(name);
         let script = format!(
-            "while read command rest; do case $command in \
-         protocol) echo 'protocol 1';; choose) {on_choose};; rules) rules=$rest; echo ok;; position) moves=$rest; echo ok;; \
-         quit) exit;; *) echo ok;; \
-         esac; done"
+            r#"while read -r line; do case "$line" in
+*hello*) echo '{{"reply":"hello","version":1}}';;
+*new-game*) echo '{{"reply":"ready"}}';;
+*choose*) {on_choose};;
+esac; done"#
         );
         std::fs::write(&path, script).unwrap();
         Self { path }
@@ -201,6 +188,12 @@ impl ScriptedEngine {
     }
 }
 
+/// The shell command that answers `choose` with `column`.
+#[cfg(unix)]
+fn reply_move(column: &str) -> String {
+    format!(r#"echo '{{"reply":"move","column":"{column}"}}'"#)
+}
+
 #[cfg(unix)]
 impl Drop for ScriptedEngine {
     fn drop(&mut self) {
@@ -209,19 +202,12 @@ impl Drop for ScriptedEngine {
 }
 
 #[test]
-fn welcome_lists_the_engines_and_variants() {
+fn welcome_lists_the_engines() {
     let server = Server::start(&["--engine", "fixed=greedy:7"]);
     let (_, welcome) = server.connect();
     assert_eq!(
         welcome,
-        json!({
-            "type": "welcome",
-            "engines": ["easy", "medium", "hard", "greedy", "random", "perfect", "fixed"],
-            "variants": [
-                {"topology": "plane", "default_komi": 2},
-                {"topology": "torus", "default_komi": 2},
-            ],
-        })
+        json!({"type": "welcome", "engines": ["greedy", "random", "fixed"]})
     );
 }
 
@@ -229,45 +215,57 @@ fn welcome_lists_the_engines_and_variants() {
 fn the_state_describes_the_game() {
     let server = Server::start(&[]);
     let (mut browser, _) = server.connect();
-    browser.new_game("plane", human(), human());
-    browser.play("a1");
-    let mut state = browser.play("c3");
-    let legal = state["legal"].take();
+    browser.new_game(human(), human());
+    browser.play("4");
+    let state = browser.play("4");
     assert_eq!(
         state,
         json!({
             "type": "state",
-            "topology": "plane",
-            "komi": 2,
             "players": {"first": "human", "second": "human"},
-            "moves": ["a1", "c3"],
-            "pieces": {"first": ["a1"], "second": ["c3"]},
-            "margin": -2,
+            "moves": ["4", "4"],
+            "board": [[], [], [], ["first", "second"], [], [], []],
+            "winning_cells": [],
             "to_move": "first",
-            "legal": null,
-            "control": {
-                "first": ["b1", "a2"],
-                "second": ["c2", "b3", "d3", "c4"],
-            },
+            "legal": ["1", "2", "3", "4", "5", "6", "7"],
             "can_undo": true,
-            "evaluation": null,
-            "analysis": null,
             "status": {"kind": "human_turn"},
         })
     );
-    // Every square but the two pieces and the neighbors of c3.
-    assert_eq!(legal.as_array().unwrap().len(), 25 - 2 - 4);
-    assert!(!legal.as_array().unwrap().contains(&json!("c2")));
 }
 
 #[test]
-fn a_torus_game_allows_the_center_and_wraps_around() {
+fn a_full_column_is_not_legal() {
     let server = Server::start(&[]);
     let (mut browser, _) = server.connect();
-    let state = browser.new_game("torus", human(), human());
-    assert_eq!(state["legal"].as_array().unwrap().len(), 25);
-    let state = browser.play("a1");
-    assert!(!state["legal"].as_array().unwrap().contains(&json!("e1")));
+    let mut state = browser.new_game(human(), human());
+    for _ in 0..6 {
+        state = browser.play("1");
+    }
+    assert_eq!(state["legal"], json!(["2", "3", "4", "5", "6", "7"]));
+    assert_eq!(browser.play("1")["message"], "illegal move: 1");
+}
+
+#[test]
+fn the_winner_and_the_winning_cells_arrive_in_the_last_state() {
+    let server = Server::start(&[]);
+    let (mut browser, _) = server.connect();
+    let mut state = browser.new_game(human(), human());
+    for column in ["1", "2", "1", "2", "1", "2", "1"] {
+        assert_eq!(state["winning_cells"], json!([]));
+        state = browser.play(column);
+    }
+    assert_eq!(
+        state["status"],
+        json!({"kind": "finished", "winner": "first"})
+    );
+    let cells: Vec<Value> = (0..4)
+        .map(|row| json!({"column": "1", "row": row}))
+        .collect();
+    assert_eq!(state["winning_cells"], json!(cells));
+    assert_eq!(state["legal"], json!([]));
+    assert_eq!(state["can_undo"], true);
+    assert_eq!(browser.undo()["winning_cells"], json!([]));
 }
 
 #[test]
@@ -275,43 +273,38 @@ fn a_human_can_finish_a_game_against_greedy_on_either_side() {
     let server = Server::start(&["--pace", "0"]);
     let (mut browser, _) = server.connect();
     for (first, second) in [(human(), engine("greedy")), (engine("greedy"), human())] {
-        let state = browser.new_game("plane", first, second);
+        let state = browser.new_game(first, second);
         let state = browser.play_to_the_end(state);
         assert_eq!(state["status"]["kind"], "finished", "{state}");
-        let winner = match state["margin"].as_i64().unwrap() {
-            0 => Value::Null,
-            margin if margin > 0 => json!("first"),
-            _ => json!("second"),
-        };
-        assert_eq!(state["status"]["winner"], winner);
+        let drawn = state["status"]["winner"].is_null();
+        let winning_cells = state["winning_cells"].as_array().unwrap();
+        assert_eq!(winning_cells.is_empty(), drawn, "{state}");
         assert_eq!(state["legal"], json!([]));
     }
 }
 
 #[test]
-fn a_side_that_cannot_place_passes_automatically() {
+fn every_move_of_two_humans_can_be_undone() {
     let server = Server::start(&[]);
     let (mut browser, _) = server.connect();
-    let start = browser.new_game("plane", human(), human());
-    let end = browser.play_to_the_end(start);
-    let moves = end["moves"].as_array().unwrap();
-    let placed = moves.iter().filter(|mv| *mv != "pass").count();
-    assert!(placed < moves.len(), "this game has no pass: {end}");
-    // Undoing takes back one placement, along with any passes after it.
-    for left in (0..placed).rev() {
-        let state = browser.undo();
-        let moves = state["moves"].as_array().unwrap();
-        assert_eq!(moves.iter().filter(|mv| *mv != "pass").count(), left);
+    let start = browser.new_game(human(), human());
+    let end = browser.play_to_the_end(start.clone());
+    let played = end["moves"].as_array().unwrap().len();
+    let mut state = end;
+    for left in (0..played).rev() {
+        state = browser.undo();
+        assert_eq!(state["moves"].as_array().unwrap().len(), left);
         assert_eq!(state["status"]["kind"], "human_turn");
         assert_eq!(state["can_undo"], left > 0);
     }
+    assert_eq!(state, start);
 }
 
 #[test]
 fn undo_against_an_engine_goes_back_to_the_human() {
     let server = Server::start(&[]);
     let (mut browser, _) = server.connect();
-    let state = browser.new_game("plane", engine("greedy"), human());
+    let state = browser.new_game(engine("greedy"), human());
     let before = browser.wait_for_engines(state);
     // Only the engine has moved, so there is no choice to take back.
     assert_eq!(before["can_undo"], false);
@@ -326,292 +319,145 @@ fn undo_against_an_engine_goes_back_to_the_human() {
 #[cfg(unix)]
 #[test]
 fn a_move_for_an_undone_position_is_ignored() {
-    // Slow to answer 1. a1, and with a move that would be legal after 1. b1.
-    let engine_script = ScriptedEngine::new(
-        "undone",
-        "case $moves in *a1) sleep 1; echo 'bestmove e5';; *) echo 'bestmove a5';; esac",
+    // Slow to answer a game that starts in column 1, with a move that would
+    // also be legal in one that starts in column 2.
+    let on_choose = format!(
+        r#"case "$line" in *'"moves":["1"]'*) sleep 1; {};; *) {};; esac"#,
+        reply_move("7"),
+        reply_move("6")
     );
+    let engine_script = ScriptedEngine::new("undone", &on_choose);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
-    browser.new_game("plane", human(), engine("scripted"));
-    assert_eq!(browser.play("a1")["status"]["kind"], "engine_turn");
+    browser.new_game(human(), engine("scripted"));
+    assert_eq!(browser.play("1")["status"]["kind"], "engine_turn");
     // Let the engine start thinking about the move before it is undone.
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(browser.undo()["moves"], json!([]));
-    let state = browser.play("b1");
+    let state = browser.play("2");
     let state = browser.wait_for_engines(state);
-    assert_eq!(state["moves"], json!(["b1", "a5"]));
+    assert_eq!(state["moves"], json!(["2", "6"]));
+}
+
+/// Waits until `path` exists.
+#[cfg(unix)]
+fn wait_for_file(path: &std::path::Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !path.exists() {
+        assert!(Instant::now() < deadline, "no {}", path.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn an_engine_gets_ready_while_the_human_thinks() {
     let ready = std::env::temp_dir().join(format!("c4-server-ready-{}", std::process::id()));
-    let engine_script = ScriptedEngine::new("ready", "echo 'bestmove e5'");
-    // Reports that `rules` has arrived by creating the file.
+    let engine_script = ScriptedEngine::new("ready", &reply_move("1"));
+    // Reports that `new-game` has arrived by creating the file.
     let script = std::fs::read_to_string(&engine_script.path).unwrap();
     let reporting = script.replace(
-        "rules=$rest;",
-        &format!("rules=$rest; : > {};", ready.display()),
+        "*new-game*) ",
+        &format!("*new-game*) : > {}; ", ready.display()),
     );
     assert_ne!(script, reporting);
     std::fs::write(&engine_script.path, reporting).unwrap();
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
-    browser.new_game("plane", human(), engine("scripted"));
+    browser.new_game(human(), engine("scripted"));
     // The human never moves.
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !ready.exists() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the engine is not set up"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_file(&ready);
     std::fs::remove_file(ready).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn a_move_for_an_abandoned_game_is_ignored() {
-    let engine_script = ScriptedEngine::new(
-        "abandoned",
-        "sleep 1; case $rules in *plane*) echo 'bestmove a1';; *) echo 'bestmove e5';; esac",
+    // The first engine to be asked answers 1, and every later one 7.
+    let first = std::env::temp_dir().join(format!("c4-server-first-{}", std::process::id()));
+    let on_choose = format!(
+        "if mkdir {} 2>/dev/null; then sleep 1; {}; else sleep 1; {}; fi",
+        first.display(),
+        reply_move("1"),
+        reply_move("7")
     );
+    let engine_script = ScriptedEngine::new("abandoned", &on_choose);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
-    browser.new_game("plane", engine("scripted"), human());
+    browser.new_game(engine("scripted"), human());
+    wait_for_file(&first);
     // Also waiting for its first move, like the abandoned game.
-    let state = browser.new_game("torus", engine("scripted"), engine("scripted"));
+    let state = browser.new_game(engine("scripted"), human());
     assert_eq!(state["status"]["kind"], "engine_turn");
     let state = browser.receive();
-    assert_eq!(state["topology"], "torus");
-    assert_eq!(state["moves"], json!(["e5"]));
+    assert_eq!(state["moves"], json!(["7"]));
+    std::fs::remove_dir(first).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn an_engine_that_resigns_ends_the_game_until_undone() {
-    let engine_script = ScriptedEngine::new("resigns", "echo resign");
+    let engine_script = ScriptedEngine::new("resigns", r#"echo '{"reply":"resign"}'"#);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
-    browser.new_game("plane", human(), engine("scripted"));
-    let state = browser.play("a1");
+    browser.new_game(human(), engine("scripted"));
+    let state = browser.play("1");
     let state = browser.wait_for_engines(state);
     assert_eq!(state["status"], json!({"kind": "engine_resigned"}));
     assert_eq!(state["to_move"], "second");
-    assert_eq!(browser.play("c1")["type"], "error");
+    assert_eq!(browser.play("3")["type"], "error");
     assert_eq!(browser.undo()["status"]["kind"], "human_turn");
 }
 
 #[cfg(unix)]
 #[test]
 fn an_illegal_engine_move_is_an_engine_failure() {
-    let engine_script = ScriptedEngine::new("illegal", "echo 'bestmove a2'");
+    // Always plays column 1, which is full after six moves.
+    let engine_script = ScriptedEngine::new("illegal", &reply_move("1"));
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
-    browser.new_game("plane", human(), engine("scripted"));
-    let state = browser.play("a1");
-    let state = browser.wait_for_engines(state);
+    let mut state = browser.new_game(human(), engine("scripted"));
+    for column in ["1", "1", "1", "2"] {
+        assert_eq!(state["status"]["kind"], "human_turn", "{state}");
+        state = browser.play(column);
+        state = browser.wait_for_engines(state);
+    }
     assert_eq!(
         state["status"],
-        json!({"kind": "engine_failed", "reason": "illegal move: a2"})
+        json!({"kind": "engine_failed", "reason": "illegal move: 1"})
     );
-    assert_eq!(state["moves"], json!(["a1"]));
+    assert_eq!(state["moves"].as_array().unwrap().len(), 7);
 }
 
 #[cfg(unix)]
 #[test]
 fn an_engine_that_dies_is_restarted_after_an_undo() {
-    // Dies when asked to reply to a1.
-    let engine_script = ScriptedEngine::new(
-        "dies",
-        "case $moves in *a1) exit;; *) echo 'bestmove a5';; esac",
+    // Dies when asked to reply to column 1.
+    let on_choose = format!(
+        r#"case "$line" in *'"moves":["1"]'*) exit;; *) {};; esac"#,
+        reply_move("5")
     );
+    let engine_script = ScriptedEngine::new("dies", &on_choose);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
-    browser.new_game("plane", human(), engine("scripted"));
-    let state = browser.play("a1");
+    browser.new_game(human(), engine("scripted"));
+    let state = browser.play("1");
     let state = browser.wait_for_engines(state);
     assert_eq!(state["status"]["kind"], "engine_failed");
     browser.undo();
-    let state = browser.play("b1");
+    let state = browser.play("2");
     let state = browser.wait_for_engines(state);
-    assert_eq!(state["moves"], json!(["b1", "a5"]));
+    assert_eq!(state["moves"], json!(["2", "5"]));
 }
 
 #[test]
 fn two_engines_play_a_game_by_themselves() {
     let server = Server::start(&["--pace", "0"]);
     let (mut browser, _) = server.connect();
-    let state = browser.new_game("torus", engine("greedy"), engine("random"));
+    let state = browser.new_game(engine("greedy"), engine("random"));
     let state = browser.wait_for_engines(state);
     assert_eq!(state["status"]["kind"], "finished");
     assert_eq!(state["can_undo"], false);
-}
-
-#[test]
-fn the_perfect_engine_plays_a_whole_game() {
-    let server = Server::start(&["--pace", "0"]);
-    let (mut browser, _) = server.connect();
-    let state = browser.new_game("torus", engine("greedy"), engine("perfect"));
-    let state = browser.wait_for_engines(state);
-    assert_eq!(state["status"]["kind"], "finished");
-    assert_ne!(state["status"]["winner"], "first", "perfect lost");
-}
-
-#[test]
-fn the_state_has_the_evaluation_of_an_engine_that_searches() {
-    let server = Server::start(&["--pace", "0", "--movetime", "60000"]);
-    let (mut browser, _) = server.connect();
-    let state = browser.new_game("torus", engine("hard"), human());
-    assert_eq!(state["evaluation"], Value::Null);
-    let state = browser.wait_for_engines(state);
-    assert_eq!(state["evaluation"], json!({"points": 0.0, "exact": true}));
-    // The evaluation belongs to the engine's move, so it goes away after another.
-    let state = browser.play(state["legal"][0].as_str().unwrap());
-    assert_eq!(state["evaluation"], Value::Null);
-}
-
-#[test]
-fn an_undo_drops_the_evaluation() {
-    let server = Server::start(&["--pace", "0"]);
-    let (mut browser, _) = server.connect();
-    browser.new_game("torus", human(), engine("easy"));
-    let state = browser.play("a1");
-    let state = browser.wait_for_engines(state);
-    assert_ne!(state["evaluation"], Value::Null);
-    assert_eq!(browser.undo()["evaluation"], Value::Null);
-}
-
-#[cfg(unix)]
-#[test]
-fn an_external_engine_can_give_an_evaluation() {
-    let script = ScriptedEngine::new(
-        "evaluation",
-        "echo info depth 3; echo info nodes 10; echo info time 1; \
-         echo info score -0.5 est; echo bestmove a1",
-    );
-    let server = script.serve();
-    let (mut browser, _) = server.connect();
-    let state = browser.new_game("plane", engine("scripted"), human());
-    let state = browser.wait_for_engines(state);
-    assert_eq!(state["evaluation"], json!({"points": -0.5, "exact": false}));
-}
-
-#[test]
-fn an_engine_that_does_not_search_has_no_evaluation() {
-    let server = Server::start(&["--pace", "0"]);
-    let (mut browser, _) = server.connect();
-    let state = browser.new_game("torus", engine("greedy"), human());
-    let state = browser.wait_for_engines(state);
-    assert_eq!(state["moves"].as_array().unwrap().len(), 1);
-    assert_eq!(state["evaluation"], Value::Null);
-}
-
-#[test]
-fn the_analysis_says_what_every_move_is_worth() {
-    let server = Server::start(&[]);
-    let (mut browser, _) = server.connect();
-    browser.new_game("torus", human(), human());
-    let state = browser.analyze(true);
-    // At the usual komi the game is a draw, and on the torus every first move is the
-    // same.
-    let analysis = &browser.wait_for_analysis(state)["analysis"];
-    assert_eq!(analysis["kind"], "solved");
-    assert_eq!(analysis["margin"], 0);
-    let moves = analysis["moves"].as_array().unwrap();
-    assert_eq!(moves.len(), 25);
-    assert_eq!(moves[0], json!({"square": "a1", "margin": 0}));
-    assert!(moves.iter().all(|mv| mv["margin"] == 0));
-}
-
-#[test]
-fn a_move_leads_to_the_margin_that_the_analysis_gave() {
-    let server = Server::start(&[]);
-    let (mut browser, _) = server.connect();
-    browser.new_game("torus", human(), human());
-    let state = browser.analyze(true);
-    let mut state = browser.wait_for_analysis(state);
-    while state["status"]["kind"] == "human_turn" {
-        // The last move is often a bad one, so that the margin changes.
-        let mv = state["analysis"]["moves"].as_array().unwrap().last();
-        let mv = mv.unwrap().clone();
-        state = browser.play(mv["square"].as_str().unwrap());
-        assert_eq!(state["analysis"]["margin"], mv["margin"]);
-    }
-    assert_eq!(state["analysis"]["margin"], state["margin"]);
-    assert_eq!(state["analysis"]["moves"], json!([]));
-}
-
-#[test]
-fn the_analysis_stays_on_in_the_next_game_until_it_is_turned_off() {
-    let server = Server::start(&[]);
-    let (mut browser, _) = server.connect();
-    browser.new_game("torus", human(), human());
-    let state = browser.analyze(true);
-    browser.wait_for_analysis(state);
-    let state = browser.new_game("torus", human(), human());
-    assert_eq!(state["analysis"]["kind"], "solved");
-    assert!(browser.analyze(false)["analysis"].is_null());
-}
-
-#[test]
-fn another_variant_can_be_analyzed_while_the_first_is_being_solved() {
-    let server = Server::start(&[]);
-    let (mut browser, _) = server.connect();
-    browser.new_game("plane", human(), human());
-    assert_eq!(browser.analyze(true)["analysis"]["kind"], "solving");
-    let state = browser.new_game("torus", human(), human());
-    let state = browser.wait_for_analysis(state);
-    assert_eq!(state["topology"], "torus");
-    assert_eq!(state["analysis"]["moves"].as_array().unwrap().len(), 25);
-}
-
-#[test]
-fn an_analysis_that_was_turned_off_early_can_be_turned_on_again() {
-    let server = Server::start(&[]);
-    let (mut browser, _) = server.connect();
-    browser.new_game("torus", human(), human());
-    browser.analyze(true);
-    browser.analyze(false);
-    let state = browser.analyze(true);
-    let mut state = browser.wait_for_analysis(state);
-    while state["analysis"].is_null() {
-        // The answer to turning it off may come after the solution.
-        state = browser.receive();
-    }
-    assert_eq!(state["analysis"]["kind"], "solved");
-}
-
-#[test]
-fn the_moves_of_an_engine_are_analyzed_too() {
-    let server = Server::start(&["--pace", "0"]);
-    let (mut browser, _) = server.connect();
-    browser.new_game("torus", human(), engine("perfect"));
-    let state = browser.analyze(true);
-    browser.wait_for_analysis(state);
-    let state = browser.play("a1");
-    assert_eq!(state["status"]["kind"], "engine_turn");
-    assert_eq!(state["legal"], json!([]));
-    assert_eq!(state["analysis"]["moves"].as_array().unwrap().len(), 20);
-    // A perfect move changes nothing.
-    let margin = state["analysis"]["margin"].clone();
-    assert_eq!(browser.receive()["analysis"]["margin"], margin);
-}
-
-#[test]
-fn a_game_goes_on_while_it_is_being_solved() {
-    let server = Server::start(&[]);
-    let (mut browser, _) = server.connect();
-    browser.new_game("plane", human(), human());
-    assert_eq!(
-        browser.analyze(true)["analysis"],
-        json!({"kind": "solving"})
-    );
-    let state = browser.play("a1");
-    assert_eq!(state["moves"], json!(["a1"]));
-    assert_eq!(state["analysis"], json!({"kind": "solving"}));
 }
 
 #[test]
@@ -619,7 +465,7 @@ fn a_game_between_engines_is_slowed_to_the_pace() {
     let server = Server::start(&["--pace", "200"]);
     let (mut browser, _) = server.connect();
     let start = Instant::now();
-    browser.new_game("plane", engine("greedy"), engine("random"));
+    browser.new_game(engine("greedy"), engine("random"));
     for moves in 1..=4 {
         assert_eq!(browser.receive()["moves"].as_array().unwrap().len(), moves);
     }
@@ -627,47 +473,36 @@ fn a_game_between_engines_is_slowed_to_the_pace() {
 }
 
 #[test]
-fn an_engine_is_paced_only_when_it_does_not_follow_a_human() {
-    let server = Server::start(&["--pace", "300", "--engine", "fixed=greedy:0"]);
+fn an_engine_that_follows_a_human_is_not_paced() {
+    let server = Server::start(&["--pace", "10000"]);
     let (mut browser, _) = server.connect();
-    let mut state = browser.new_game("plane", human(), engine("fixed"));
-    let mut paced_moves = 0;
-    while state["status"]["kind"] != "finished" {
-        let follows_human = state["status"]["kind"] == "human_turn";
+    browser.new_game(human(), engine("greedy"));
+    for column in ["1", "2", "3"] {
         let start = Instant::now();
-        if follows_human {
-            state = browser.play(state["legal"][0].as_str().unwrap());
-        }
-        if state["status"]["kind"] == "engine_turn" {
-            state = browser.receive();
-        }
-        if follows_human {
-            assert!(start.elapsed() < Duration::from_millis(300), "{state}");
-        } else {
-            // A little less, because the wait began before `start`.
-            assert!(start.elapsed() > Duration::from_millis(200), "{state}");
-            paced_moves += 1;
-        }
+        let state = browser.play(column);
+        browser.wait_for_engines(state);
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
-    assert!(paced_moves > 0, "the human never had to pass: {state}");
 }
 
 #[test]
 fn bad_messages_get_an_error_and_change_nothing() {
     let server = Server::start(&[]);
     let (mut browser, _) = server.connect();
-    assert_eq!(browser.play("a1")["message"], "no game has been started");
-    let error = browser.analyze(true);
-    assert_eq!(error["message"], "no game has been started");
-    let before = browser.new_game("plane", human(), human());
+    assert_eq!(browser.play("1")["message"], "no game has been started");
+    assert_eq!(browser.undo()["message"], "no game has been started");
+    let before = browser.new_game(human(), human());
     for (message, mentioned) in [
-        (json!({"type": "play", "square": "c3"}), "illegal move: c3"),
-        (json!({"type": "play", "square": "f1"}), "f1"),
+        (json!({"type": "play", "column": "8"}), "invalid column"),
+        (json!({"type": "play", "column": 4}), "bad message"),
         (json!({"type": "castle"}), "castle"),
         (json!({"type": "undo", "steps": 3}), "steps"),
         (
-            json!({"type": "new_game", "topology": "plane", "komi": 2,
-                "first": "human", "second": {"engine": "stockfish"}}),
+            json!({"type": "new_game", "rows": 8, "first": "human", "second": "human"}),
+            "rows",
+        ),
+        (
+            json!({"type": "new_game", "first": "human", "second": {"engine": "stockfish"}}),
             "stockfish",
         ),
     ] {
@@ -676,8 +511,8 @@ fn bad_messages_get_an_error_and_change_nothing() {
         let text = error["message"].as_str().unwrap();
         assert!(text.contains(mentioned), "{text}");
     }
-    let mut after = browser.play("a1");
-    assert_eq!(after["moves"], json!(["a1"]));
+    let mut after = browser.play("1");
+    assert_eq!(after["moves"], json!(["1"]));
     after = browser.undo();
     assert_eq!(after, before);
 }
@@ -687,10 +522,10 @@ fn each_connection_has_its_own_game() {
     let server = Server::start(&[]);
     let (mut one, _) = server.connect();
     let (mut two, _) = server.connect();
-    one.new_game("plane", human(), human());
-    two.new_game("plane", human(), human());
-    one.play("a1");
-    assert_eq!(two.play("e5")["moves"], json!(["e5"]));
+    one.new_game(human(), human());
+    two.new_game(human(), human());
+    one.play("1");
+    assert_eq!(two.play("7")["moves"], json!(["7"]));
 }
 
 #[test]
@@ -749,7 +584,7 @@ fn the_browser_cannot_choose_a_program_to_run() {
         format!("greedy\n{touch}"),
         String::new(),
     ] {
-        let reply = browser.new_game("plane", engine(&name), engine(&name));
+        let reply = browser.new_game(engine(&name), engine(&name));
         assert_eq!(reply["type"], "error", "{name:?}: {reply}");
     }
     assert!(!trace.exists());
@@ -764,7 +599,7 @@ fn garbage_is_answered_with_an_error() {
         browser.socket.send(Message::text(text)).unwrap();
         assert_eq!(browser.receive()["type"], "error", "{text:?}");
     }
-    let state = browser.new_game("plane", human(), human());
+    let state = browser.new_game(human(), human());
     assert_eq!(state["type"], "state");
 }
 
@@ -780,7 +615,7 @@ fn an_oversized_message_closes_only_its_own_connection() {
     while let Ok(message) = attacker.socket.read() {
         assert!(message.is_close(), "{message}");
     }
-    assert_eq!(other.new_game("plane", human(), human())["type"], "state");
+    assert_eq!(other.new_game(human(), human())["type"], "state");
 }
 
 #[test]

@@ -1,15 +1,12 @@
-import { useEffect, useState } from "react";
-import { type Extras, GameView } from "./GameView";
+import { useEffect } from "react";
+import { GameView } from "./GameView";
 import { MoveList } from "./MoveList";
-import { VARIANT_NAMES } from "./names";
 import { defaultGame, SetupForm } from "./SetupForm";
 import { useServer } from "./useServer";
 
 export function App() {
   const { status, welcome, game, error, send, reconnect } = useServer();
   const isOpen = status === "open";
-  // Kept here, because a new connection starts without a game.
-  const [extras, setExtras] = useState<Extras>({ control: false, values: false });
 
   // Start a game as soon as the server is ready.
   useEffect(() => {
@@ -18,7 +15,7 @@ export function App() {
 
   return (
     <main>
-      <h1>{VARIANT_NAMES[game?.topology ?? "plane"]}</h1>
+      <h1>Connect 4</h1>
       {error && <p role="alert">{error}</p>}
       {status === "connecting" && <p>Connecting…</p>}
       {status === "closed" && (
@@ -30,15 +27,7 @@ export function App() {
         </p>
       )}
       <div className="columns">
-        {game && (
-          <GameView
-            game={game}
-            extras={extras}
-            onExtrasChange={setExtras}
-            isOpen={isOpen}
-            send={send}
-          />
-        )}
+        {game && <GameView game={game} isOpen={isOpen} send={send} />}
         <aside>
           {/* Reconnecting resets the form, since the server may offer other engines. */}
           {welcome && <SetupForm welcome={welcome} isEnabled={isOpen} onStart={send} />}

@@ -88,8 +88,8 @@ text. Use the GitHub username `aconley` and the noreply address
 
 ## Security
 
-- The web server is for local play only: it listens on the loopback address and
-  has no option to change that.
+- `c4-server` is for local play only: it listens on the loopback address and has
+  no option to change that.
 - Text from the browser never becomes part of a command or markup, and becomes
   a file name only to find a static file inside the `--ui` directory. Parse
   messages into types that hold only valid values where possible, and look names
@@ -113,6 +113,8 @@ first ones come from British Squares.)
 - Python settings are pydantic models, read from files that name only what differs
   from the defaults.
 - Return a struct with named fields rather than a pair.
+- A place on the board is a `Column`, `Row` or `Cell`, also in tests, not a number or a
+  pair of numbers.
 - `while` loops in const contexts get a one-line comment that `for` is not
   allowed there.
 - Prefer a property-test framework (`proptest`) over hand-rolled sample sets.

@@ -5,7 +5,7 @@ use std::fmt::{self, Write};
 use serde::Serialize;
 
 use crate::bitboard::Bitboard;
-use crate::{Column, ROWS};
+use crate::{Cell, Column, Row};
 
 /// One of the two players: `first` or `second` in JSON and other data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -46,7 +46,7 @@ pub struct IllegalMove(pub Column);
 /// The pieces on the board and whose turn it is.
 ///
 /// A move is the [`Column`] that a piece is dropped into. The piece lands on the
-/// lowest empty cell. Rows count from zero, and row 0 is the bottom one.
+/// lowest empty cell.
 ///
 /// A position prints as the board, top row first, with `X` for the first side,
 /// `O` for the second and the column names below.
@@ -73,16 +73,12 @@ impl Position {
         self.to_move
     }
 
-    /// The side whose piece is in `column` and `row`, or `None` if the cell is
-    /// empty or `row` is off the board.
+    /// The side whose piece is in `cell`, or `None` if it is empty.
     #[inline]
-    pub fn piece_at(&self, column: Column, row: usize) -> Option<Side> {
-        if row >= ROWS {
-            return None;
-        }
+    pub fn piece_at(&self, cell: Cell) -> Option<Side> {
         [Side::First, Side::Second]
             .into_iter()
-            .find(|&side| self.pieces[side as usize].contains(column, row))
+            .find(|&side| self.pieces[side as usize].contains(cell))
     }
 
     /// The columns that the side to move may drop a piece into, from the left.
@@ -91,13 +87,13 @@ impl Position {
     pub fn legal_moves(&self) -> impl Iterator<Item = Column> + use<> {
         let occupied = self.occupied();
         let over = self.is_over();
-        Column::all().filter(move |&column| !over && !occupied.contains(column, ROWS - 1))
+        Column::all().filter(move |&column| !over && !occupied.has_top_cell(column))
     }
 
     /// Whether the side to move may drop a piece into `column`.
     #[inline]
     pub fn is_legal(&self, column: Column) -> bool {
-        !self.occupied().contains(column, ROWS - 1) && !self.is_over()
+        !self.occupied().has_top_cell(column) && !self.is_over()
     }
 
     /// Drops a piece into `column` and hands the turn to the other side. An
@@ -136,11 +132,20 @@ impl Position {
         let last = self.to_move.other();
         if self.pieces[last as usize].has_four() {
             Some(Outcome::Win(last))
-        } else if self.occupied().count() == Column::COUNT * ROWS {
+        } else if self.occupied().count() == Column::COUNT * Row::COUNT {
             Some(Outcome::Draw)
         } else {
             None
         }
+    }
+
+    /// The cells of every line of four or more that the winner has, column by
+    /// column from the left, each from the bottom up. There are none if nobody
+    /// has won.
+    pub fn winning_cells(&self) -> impl Iterator<Item = Cell> + use<> {
+        // As in `outcome`, only the side that has just moved can have a line.
+        let cells = self.pieces[self.to_move.other() as usize].fours();
+        Cell::all().filter(move |&cell| cells.contains(cell))
     }
 
     /// Whether the game is over: a side has four, or the board is full.
@@ -176,12 +181,12 @@ impl Default for Position {
 
 impl fmt::Display for Position {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for row in (0..ROWS).rev() {
+        for row in Row::all().rev() {
             for column in Column::all() {
                 if column.index() > 0 {
                     f.write_char(' ')?;
                 }
-                f.write_char(match self.piece_at(column, row) {
+                f.write_char(match self.piece_at(Cell { column, row }) {
                     Some(Side::First) => 'X',
                     Some(Side::Second) => 'O',
                     None => '.',
@@ -233,27 +238,20 @@ mod tests {
         assert_eq!(start.outcome(), None);
         assert_eq!(legal(&start), "1234567");
         for column in Column::all() {
-            assert!((0..ROWS).all(|row| start.piece_at(column, row).is_none()));
+            assert!(Row::all().all(|row| start.piece_at(Cell { column, row }).is_none()));
         }
     }
 
     #[test]
     fn pieces_stack_and_sides_alternate() {
         let position = position("444");
-        let cells: Vec<_> = (0..ROWS)
-            .map(|row| position.piece_at(column('4'), row))
+        let column = column('4');
+        let cells: Vec<_> = Row::all()
+            .map(|row| position.piece_at(Cell { column, row }))
             .collect();
         let (x, o) = (Some(Side::First), Some(Side::Second));
         assert_eq!(cells, [x, o, x, None, None, None]);
         assert_eq!(position.to_move(), Side::Second);
-    }
-
-    #[test]
-    fn there_is_no_piece_above_the_board() {
-        let position = position("111111");
-        for row in [ROWS, ROWS + 1, usize::MAX] {
-            assert_eq!(position.piece_at(column('1'), row), None);
-        }
     }
 
     #[test]
@@ -299,10 +297,67 @@ mod tests {
         assert_eq!(drawn.outcome(), Some(Outcome::Draw));
         assert_eq!(legal(&drawn), "");
         for column in Column::all() {
-            assert!((0..ROWS).all(|row| drawn.piece_at(column, row).is_some()));
+            assert!(Row::all().all(|row| drawn.piece_at(Cell { column, row }).is_some()));
         }
         let before_the_last = position(&DRAWN_GAME[..DRAWN_GAME.len() - 1]);
         assert_eq!(before_the_last.outcome(), None);
+    }
+
+    /// The winning cells after `moves`, each as the column's name and the row.
+    fn winning(moves: &str) -> Vec<(String, usize)> {
+        position(moves)
+            .winning_cells()
+            .map(|cell| (cell.column.to_string(), cell.row.index()))
+            .collect()
+    }
+
+    fn cells(cells: &[(&str, usize)]) -> Vec<(String, usize)> {
+        cells
+            .iter()
+            .map(|&(column, row)| (column.to_owned(), row))
+            .collect()
+    }
+
+    #[test]
+    fn the_winning_cells_are_the_line_in_any_direction() {
+        for (moves, expected) in [
+            // Up, across, rising and falling.
+            ("1212121", [("1", 0), ("1", 1), ("1", 2), ("1", 3)]),
+            ("1122334", [("1", 0), ("2", 0), ("3", 0), ("4", 0)]),
+            ("12233434474", [("1", 0), ("2", 1), ("3", 2), ("4", 3)]),
+            ("76655454414", [("4", 3), ("5", 2), ("6", 1), ("7", 0)]),
+        ] {
+            assert_eq!(winning(moves), cells(&expected), "{moves}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_five_wins_with_all_five_cells() {
+        let five = [("1", 0), ("2", 0), ("3", 0), ("4", 0), ("5", 0)];
+        assert_eq!(winning("112244553"), cells(&five));
+    }
+
+    #[test]
+    fn two_lines_made_at_once_both_count() {
+        // The last piece, at the bottom of column 1, completes a line across and
+        // a rising one.
+        let lines = [
+            ("1", 0),
+            ("2", 0),
+            ("2", 1),
+            ("3", 0),
+            ("3", 2),
+            ("4", 0),
+            ("4", 3),
+        ];
+        assert_eq!(winning("2633442436471"), cells(&lines));
+    }
+
+    #[test]
+    fn there_are_no_winning_cells_without_a_winner() {
+        for moves in ["", "121212", DRAWN_GAME] {
+            assert_eq!(winning(moves), [], "{moves:?}");
+        }
     }
 
     #[test]

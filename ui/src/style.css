@@ -3,16 +3,13 @@
   --background: light-dark(#f6f5f1, #1c1d20);
   --text: light-dark(#26272b, #e8e7e3);
   --muted: light-dark(#6b6a65, #a09f99);
-  --square: light-dark(#ffffff, #33353b);
-  --square-hover: light-dark(#dcebdc, #3f5643);
-  --blocked: light-dark(#e3e0d8, #25262a);
+  --control: light-dark(#ffffff, #33353b);
+  --control-hover: light-dark(#dcebdc, #3f5643);
+  --stripe: light-dark(#e3e0d8, #25262a);
   --line: light-dark(#c9c6bc, #50525a);
-  --first: light-dark(#1f5fa8, #7db4f0);
-  --second: light-dark(#b8451f, #f09a72);
-  --only-first: light-dark(#bcd5f2, #2b4d73);
-  --only-second: light-dark(#f5c0b8, #703430);
-  --best-move: light-dark(#1d7a3a, #7fd694);
-  --last-move: light-dark(#c79a1b, #e0b94a);
+  --panel: light-dark(#1d5fbf, #2a5da8);
+  --first: light-dark(#d32f2f, #f0524d);
+  --second: light-dark(#f2b807, #ffd23f);
 }
 
 body {
@@ -58,34 +55,33 @@ fieldset {
   margin: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
+  /* Without this, a fieldset is never narrower than its contents. */
+  min-width: 0;
 }
 
 label {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   justify-content: space-between;
   align-items: center;
 }
 
 button,
-input,
 select {
   padding: 0.4rem 0.8rem;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--square);
+  background: var(--control);
   color: inherit;
   font: inherit;
-}
-
-button,
-select {
   cursor: pointer;
 }
 
-input,
 select {
   box-sizing: border-box;
-  width: 10.5rem;
+  width: 8rem;
+  max-width: 100%;
 }
 
 button:disabled {
@@ -94,7 +90,7 @@ button:disabled {
 }
 
 button:hover:enabled {
-  background: var(--square-hover);
+  background: var(--control-hover);
 }
 
 .status {
@@ -102,108 +98,122 @@ button:hover:enabled {
   font-weight: 600;
 }
 
-.toggle {
-  gap: 0.5rem;
-  width: fit-content;
-  margin: 0 auto 0.75rem;
-}
-
-.toggle input {
-  width: auto;
-}
-
-.hint {
-  max-width: 30rem;
-  margin: 0 auto 0.75rem;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.score {
-  color: var(--muted);
+/* On a phone some texts take two lines. Always leaving room for both keeps the
+   board from moving under the finger. */
+@media (max-width: 30rem) {
+  .status {
+    min-height: 2lh;
+  }
 }
 
 /* Leaves room for the text around the board, so that nothing needs scrolling
    unless the window is very short. */
 .board {
   display: block;
-  width: min(100%, max(20rem, 100vh - 17.5rem));
-  margin: 0 auto;
+  width: min(100%, max(18rem, (100vh - 14rem) * 700 / 660));
+  margin: 0 auto 0.75rem;
 }
 
-.square rect {
-  fill: var(--square);
-  stroke: var(--line);
-  stroke-width: 2;
+.panel {
+  fill: var(--panel);
 }
 
-.square text {
-  fill: var(--muted);
-  font-size: 20px;
+.piece.first,
+.landing.first {
+  fill: var(--first);
 }
 
-.square .value {
-  font-size: 36px;
-  text-anchor: middle;
+.piece.second,
+.landing.second {
+  fill: var(--second);
 }
 
-.square .value.best {
-  fill: var(--best-move);
-  font-weight: 700;
-}
-
-.square.blocked rect {
-  fill: var(--blocked);
-}
-
-/* After the blocked squares, since the side to move may be the other one. */
-.square.only-first rect {
-  fill: var(--only-first);
-}
-
-.square.only-second rect {
-  fill: var(--only-second);
-}
-
-.square.last-move rect {
-  stroke: var(--last-move);
-  stroke-width: 5;
-}
-
-.square.copy {
-  opacity: 0.4;
-}
-
-.square {
+.column {
   outline: none;
 }
 
-.square:focus-visible rect {
+.column text {
+  fill: var(--text);
+  font-size: 34px;
+  text-anchor: middle;
+}
+
+/* Invisible until pointed at, but it takes the clicks of the whole column. */
+.column .hit {
+  fill: white;
+  fill-opacity: 0;
+}
+
+.column:focus-visible .hit {
   stroke: var(--text);
+  stroke-width: 5;
+}
+
+.column.playable {
+  cursor: pointer;
+  /* Two quick taps do not zoom the page. */
+  touch-action: manipulation;
+}
+
+.column.playable:focus-visible .hit {
+  fill-opacity: 0.2;
+}
+
+.landing {
+  visibility: hidden;
+  opacity: 0.45;
+}
+
+.column:focus-visible .landing {
+  visibility: visible;
+}
+
+/* Not on a touch screen, where a column would stay lit after a tap. */
+@media (hover: hover) {
+  .column.playable:hover .hit {
+    fill-opacity: 0.2;
+  }
+
+  .column:hover .landing {
+    visibility: visible;
+  }
+}
+
+/* Around the hole, so that it stands out against the panel for both colors. */
+.winning {
+  fill: none;
+  stroke: white;
+  stroke-width: 8;
+}
+
+.last-move {
+  fill: #111;
+  stroke: white;
   stroke-width: 4;
 }
 
-.square.playable {
-  cursor: pointer;
+@media (prefers-reduced-motion: no-preference) {
+  .piece {
+    animation: drop 0.4s cubic-bezier(0.5, 0, 1, 1);
+  }
+
+  /* The marks on a piece wait until it has landed. */
+  .winning,
+  .last-move {
+    animation: appear 0.1s 0.4s backwards;
+  }
 }
 
-.square.playable:hover rect,
-.square.playable:focus-visible rect {
-  fill: var(--square-hover);
+@keyframes drop {
+  from {
+    transform: translateY(var(--drop));
+  }
 }
 
-.piece {
-  fill: none;
-  stroke-width: 11;
-  stroke-linecap: round;
-}
-
-.piece.first {
-  stroke: var(--first);
-}
-
-.piece.second {
-  stroke: var(--second);
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
 }
 
 .moves {
@@ -218,7 +228,7 @@ button:hover:enabled {
 }
 
 .moves tbody tr:nth-child(odd) {
-  background: var(--blocked);
+  background: var(--stripe);
 }
 
 .moves tbody th {

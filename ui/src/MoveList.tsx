@@ -1,10 +1,10 @@
-import type { Move } from "./messages";
+import type { Column } from "./messages";
 import { sideName } from "./names";
 
 /** The moves so far, one turn of each side per row. */
-export function MoveList({ moves }: { moves: Move[] }) {
-  const rows: Move[][] = [];
-  // Passes are moves too, so the sides strictly alternate.
+export function MoveList({ moves }: { moves: Column[] }) {
+  const rows: Column[][] = [];
+  // The sides alternate, starting with the first.
   for (let i = 0; i < moves.length; i += 2) rows.push(moves.slice(i, i + 2));
   return (
     <table className="moves">

@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
-use c4_core::{Bitboard, Move, Outcome, Position, Rules, Side, Square};
-use c4_players::{Game, PlayerError, Score, SearchLimits};
+use anyhow::{Context, ensure};
+use c4_core::{Cell, Column, Outcome, Row, Side};
+use c4_players::{Game, PlayerError, SearchLimits};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::engine::{Answer, EngineOption, EngineThread};
-use crate::message::{Analysis, BySide, Evaluation, GameSetup, GameState, PlayerChoice, Status};
+use crate::message::{GameSetup, GameState, PlayerChoice, Players, Status};
 
 /// The server's settings, the same for every game.
 pub struct Settings {
@@ -15,22 +16,21 @@ pub struct Settings {
     pub engines: Vec<EngineOption>,
     /// The limits on each engine move.
     pub limits: SearchLimits,
-    /// The least time an engine takes over a move that does not follow a
-    /// human's, so that a person can follow the game: when two engines play
-    /// each other, or when the human can only pass.
+    /// The least time an engine takes over a move that follows an engine's, so
+    /// that a person can follow a game between engines.
     pub pace: Duration,
 }
 
 impl Settings {
     /// The engine that `choice` names, or `None` for a human.
-    fn engine_for(&self, choice: &PlayerChoice) -> Result<Option<&EngineOption>, String> {
+    fn engine_for(&self, choice: &PlayerChoice) -> anyhow::Result<Option<&EngineOption>> {
         let PlayerChoice::Engine(name) = choice else {
             return Ok(None);
         };
         let engine = self.engines.iter().find(|engine| engine.name == *name);
         engine
             .map(Some)
-            .ok_or_else(|| format!("there is no engine named {name:?}"))
+            .with_context(|| format!("there is no engine named {name:?}"))
     }
 }
 
@@ -49,9 +49,6 @@ pub struct Session {
     revision: u64,
     /// Why the engine to move is not going to, if it resigned or failed.
     engine_error: Option<PlayerError>,
-    /// How the engine that placed the last piece expects the game to end, if it
-    /// said so.
-    evaluation: Option<Score>,
     /// Where the engines of this game answer. Each game has its own channel,
     /// so a late answer from an earlier game cannot arrive here.
     answers: UnboundedReceiver<Answer>,
@@ -68,11 +65,7 @@ enum Seat {
 impl Session {
     /// Starts the game described by `setup`, or fails if it names an engine
     /// that is not in `settings`.
-    pub fn new(setup: GameSetup, settings: &Settings) -> Result<Self, String> {
-        let rules = Rules {
-            topology: setup.topology,
-            komi: setup.komi,
-        };
+    pub fn new(setup: GameSetup, settings: &Settings) -> anyhow::Result<Self> {
         // Look up both before starting either.
         let chosen = [
             settings.engine_for(&setup.first)?,
@@ -85,17 +78,16 @@ impl Session {
                 let sender = answers_sender.clone();
                 Seat::Engine {
                     name: engine.name.clone(),
-                    thread: EngineThread::start(engine.clone(), rules, settings.limits, sender),
+                    thread: EngineThread::start(engine.clone(), settings.limits, sender),
                 }
             }
         });
         let mut session = Self {
-            game: Game::new(rules),
+            game: Game::new(),
             seats,
             pace: settings.pace,
             revision: 0,
             engine_error: None,
-            evaluation: None,
             answers,
             _answers_sender: answers_sender,
         };
@@ -103,21 +95,20 @@ impl Session {
         Ok(session)
     }
 
-    /// Places a piece for the human to move.
-    pub fn play(&mut self, square: Square) -> Result<(), String> {
-        if self.status() != Status::HumanTurn {
-            return Err("it is not a human's turn".to_owned());
-        }
-        self.game
-            .play(Move::Place(square))
-            .map_err(|e| e.to_string())?;
+    /// Drops a piece for the human to move.
+    pub fn play(&mut self, column: Column) -> anyhow::Result<()> {
+        ensure!(
+            self.status() == Status::HumanTurn,
+            "it is not a human's turn"
+        );
+        self.game.play(column)?;
         self.begin_turn();
         Ok(())
     }
 
-    /// Goes back to the last time a human chose a square.
-    pub fn undo(&mut self) -> Result<(), String> {
-        let index = self.last_human_choice().ok_or("nothing to undo")?;
+    /// Goes back to before the last move of a human.
+    pub fn undo(&mut self) -> anyhow::Result<()> {
+        let index = self.last_human_move().context("nothing to undo")?;
         while self.game.moves().len() > index {
             self.game.undo();
         }
@@ -129,95 +120,66 @@ impl Session {
     /// records why there is none. Waits forever if no engine is to move.
     /// Nothing is lost if the future is dropped before it completes.
     pub async fn engine_moved(&mut self) {
-        let choice = loop {
+        let column = loop {
             let answer = self.answers.recv().await;
             let answer = answer.expect("the session holds a sender");
             if answer.revision == self.revision {
-                break answer.choice;
+                break answer.column;
             }
         };
-        let played = choice.and_then(|choice| {
-            let mv = choice
-                .mv
-                .ok_or_else(|| PlayerError::Failed("chose no move".to_owned()))?;
-            self.game
-                .play(mv)
-                .map_err(|e| PlayerError::Failed(e.to_string()))?;
-            Ok(choice.evaluation)
-        });
-        match played {
-            Ok(evaluation) => {
+        match column {
+            Ok(column) => {
+                // The revision shows that the game is the one that the engine saw.
+                let played = self.game.play(column);
+                played.expect("the engine's thread checks that its move is legal");
                 self.begin_turn();
-                self.evaluation = evaluation;
             }
             Err(error) => self.engine_error = Some(error),
         }
     }
 
-    /// The position now on the board.
-    pub fn position(&self) -> &Position {
-        self.game.position()
-    }
-
-    /// The state to show in the browser, with `analysis` of its position.
-    pub fn state(&self, analysis: Option<Analysis>) -> GameState {
+    /// The state to show in the browser.
+    pub fn state(&self) -> GameState {
         let position = self.game.position();
         let status = self.status();
         let legal = match status {
-            Status::HumanTurn => position.legal_placements(),
-            _ => Bitboard::EMPTY,
+            Status::HumanTurn => position.legal_moves().collect(),
+            _ => Vec::new(),
         };
-        let squares = |board: Bitboard| board.iter().collect();
-        let open_to_first = position.open_squares(Side::First);
-        let open_to_second = position.open_squares(Side::Second);
-        let rules = self.game.rules();
+        let board = Column::all()
+            .map(|column| {
+                Row::all()
+                    .map_while(|row| position.piece_at(Cell { column, row }))
+                    .collect()
+            })
+            .collect();
         GameState {
-            topology: rules.topology,
-            komi: rules.komi,
-            players: BySide {
+            players: Players {
                 first: self.seat(Side::First).choice(),
                 second: self.seat(Side::Second).choice(),
             },
             moves: self.game.moves().to_vec(),
-            pieces: BySide {
-                first: squares(position.pieces(Side::First)),
-                second: squares(position.pieces(Side::Second)),
-            },
-            margin: position.margin(),
+            board,
+            winning_cells: position.winning_cells().collect(),
             to_move: position.to_move(),
-            legal: squares(legal),
-            control: BySide {
-                first: squares(open_to_first - open_to_second),
-                second: squares(open_to_second - open_to_first),
-            },
-            can_undo: self.last_human_choice().is_some(),
-            evaluation: self.evaluation.map(|score| Evaluation {
-                points: score.points,
-                exact: score.exact,
-            }),
-            analysis,
+            legal,
+            can_undo: self.last_human_move().is_some(),
             status,
         }
     }
 
-    /// Starts the turn of the side to move after any change to the game:
-    /// passes if that is the only move, and asks for a move if the turn is an
-    /// engine's.
+    /// Starts the turn of the side to move after any change to the game, and
+    /// asks for a move if the turn is an engine's.
     fn begin_turn(&mut self) {
         self.revision += 1;
         self.engine_error = None;
-        self.evaluation = None;
-        // Passing is legal only when it is the only move. The other side can
-        // then place, or the game would be over, so one pass is enough.
-        if self.game.position().is_legal(Move::Pass) {
-            self.game.play(Move::Pass).expect("the pass is legal");
-        }
         if self.game.is_over() {
             return;
         }
-        if let Seat::Engine { thread, .. } = self.seat(self.game.position().to_move()) {
-            let last_placement = self.game.moves().iter().rposition(|&mv| mv != Move::Pass);
-            let follows_engine = last_placement > self.last_human_choice();
+        let to_move = self.game.position().to_move();
+        if let Seat::Engine { thread, .. } = self.seat(to_move) {
+            let follows_engine = !self.game.moves().is_empty()
+                && matches!(self.seat(to_move.other()), Seat::Engine { .. });
             let least_time = if follows_engine {
                 self.pace
             } else {
@@ -227,21 +189,13 @@ impl Session {
         }
     }
 
-    /// The index in `moves` of the last square a human chose, if any.
-    fn last_human_choice(&self) -> Option<usize> {
-        self.game
-            .moves()
-            .iter()
-            .enumerate()
-            .rposition(|(index, &mv)| {
-                // Passes are moves too, so the sides strictly alternate.
-                let side = if index % 2 == 0 {
-                    Side::First
-                } else {
-                    Side::Second
-                };
-                mv != Move::Pass && matches!(self.seat(side), Seat::Human)
-            })
+    /// The index in `moves` of the last move of a human, if any.
+    fn last_human_move(&self) -> Option<usize> {
+        // The sides alternate, starting with the first.
+        let sides = [Side::First, Side::Second];
+        (0..self.game.moves().len())
+            .rev()
+            .find(|index| matches!(self.seat(sides[index % 2]), Seat::Human))
     }
 
     fn status(&self) -> Status {

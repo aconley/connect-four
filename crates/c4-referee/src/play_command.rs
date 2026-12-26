@@ -42,11 +42,7 @@ impl PlayArgs {
     /// The opponent's search limits, with [`DEFAULT_MOVE_TIME`] if none are
     /// given.
     fn limits(&self) -> SearchLimits {
-        let mut limits = self.game.limits();
-        if limits.move_time.is_none() && limits.depth.is_none() {
-            limits.move_time = Some(DEFAULT_MOVE_TIME);
-        }
-        limits
+        self.game.limits(DEFAULT_MOVE_TIME)
     }
 }
 

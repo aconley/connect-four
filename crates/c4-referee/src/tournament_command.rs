@@ -18,6 +18,10 @@ use clap::builder::RangedU64ValueParser;
 
 use crate::cli::{DEFAULT_TIMEOUT_SECS, GameOptions, describe_spec};
 
+/// The time per move when neither `--movetime` nor `--depth` is given: short, since a
+/// tournament has thousands of moves.
+const DEFAULT_MOVE_TIME: Duration = Duration::from_millis(20);
+
 /// The options of `tournament`.
 #[derive(Args)]
 pub struct TournamentArgs {
@@ -52,7 +56,7 @@ pub struct TournamentArgs {
 
     /// Slack for subprocess replies, in seconds. The handshake and getting ready
     /// for a game get T; `choose` gets the movetime plus T, or no limit when
-    /// there is no movetime.
+    /// there is only a depth limit.
     #[arg(long, value_name = "T", default_value_t = DEFAULT_TIMEOUT_SECS)]
     timeout_secs: u64,
 
@@ -87,7 +91,7 @@ pub fn run(args: TournamentArgs) -> anyhow::Result<ExitCode> {
         games_per_pairing: args.games,
         opening_moves: args.opening_moves,
         seed: args.seed,
-        limits: args.game.limits(),
+        limits: args.game.limits(DEFAULT_MOVE_TIME),
     };
     let mut standings = run_tournament(&mut players, &settings, |record| log.add(record));
     standings.sort_by(|a, b| b.elo.total_cmp(&a.elo));
@@ -202,5 +206,32 @@ impl GameLog {
             return Ok(ExitCode::FAILURE);
         }
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+    use crate::{Cli, Command};
+
+    fn move_time(options: &[&str]) -> Option<Duration> {
+        let base = ["c4-referee", "tournament", "random", "hard"];
+        let cli = Cli::try_parse_from(base.iter().chain(options)).unwrap();
+        let Command::Tournament(args) = cli.command else {
+            panic!("not parsed as `tournament`");
+        };
+        args.game.limits(DEFAULT_MOVE_TIME).move_time
+    }
+
+    #[test]
+    fn moves_have_a_time_limit_unless_there_is_a_depth_limit() {
+        assert_eq!(move_time(&[]), Some(DEFAULT_MOVE_TIME));
+        assert_eq!(move_time(&["--depth", "3"]), None);
+        assert_eq!(
+            move_time(&["--movetime", "5"]),
+            Some(Duration::from_millis(5))
+        );
     }
 }

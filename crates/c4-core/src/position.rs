@@ -81,6 +81,55 @@ impl Position {
             .find(|&side| self.pieces[side as usize].contains(cell))
     }
 
+    /// The cells with `side`'s pieces.
+    #[inline]
+    pub const fn pieces(&self, side: Side) -> Bitboard {
+        self.pieces[side as usize]
+    }
+
+    /// The number of pieces on the board, which is the number of moves played.
+    #[inline]
+    pub fn piece_count(&self) -> usize {
+        self.occupied().count()
+    }
+
+    /// The cells that a piece can land on: the lowest empty one of each column
+    /// that is not full, whether or not the game is over.
+    #[inline]
+    pub fn landing_cells(&self) -> Bitboard {
+        self.occupied().landing_cells()
+    }
+
+    /// The empty cells that would give `side` four in a line, whether or not a
+    /// piece can land there yet.
+    #[inline]
+    pub fn threats(&self, side: Side) -> Bitboard {
+        self.pieces(side).completing_four().without(self.occupied())
+    }
+
+    /// A unique identifier of this position, for finding it in a table: equal positions
+    /// have the same key, and different ones never do. It takes 49 bits.
+    #[inline]
+    pub fn key(&self) -> u64 {
+        // The side to move follows from the number of pieces.
+        self.pieces(self.to_move).position_key(self.occupied())
+    }
+
+    /// This position or its mirror image, whichever has the lower [`key`](Self::key).
+    ///
+    /// Swapping left and right changes nothing about who wins. A position and its
+    /// mirror image have the same canonical position, so a table that is searched for
+    /// that one needs only one entry for both.
+    #[inline]
+    pub fn canonical(&self) -> Self {
+        let mirrored = self.mirrored();
+        if mirrored.key() < self.key() {
+            mirrored
+        } else {
+            *self
+        }
+    }
+
     /// The columns that the side to move may drop a piece into, from the left.
     /// There are none when the game is over.
     #[inline]
@@ -132,7 +181,7 @@ impl Position {
         let last = self.to_move.other();
         if self.pieces[last as usize].has_four() {
             Some(Outcome::Win(last))
-        } else if self.occupied().count() == Column::COUNT * Row::COUNT {
+        } else if self.occupied().count() == Cell::COUNT {
             Some(Outcome::Draw)
         } else {
             None
@@ -206,6 +255,8 @@ impl fmt::Display for Position {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use proptest::prelude::*;
 
     use super::*;
@@ -361,6 +412,23 @@ mod tests {
     }
 
     #[test]
+    fn no_two_positions_have_the_same_key() {
+        // Every position after up to six moves.
+        let mut positions = HashSet::from([Position::new()]);
+        let mut all = positions.clone();
+        for _ in 0..6 {
+            positions = positions
+                .iter()
+                .flat_map(|position| position.legal_moves().map(|column| position.after(column)))
+                .collect();
+            all.extend(&positions);
+        }
+        let keys: HashSet<u64> = all.iter().map(Position::key).collect();
+        assert_eq!(keys.len(), all.len());
+        assert!(keys.iter().all(|&key| key < 1 << 49));
+    }
+
+    #[test]
     fn printing_shows_the_top_row_first() {
         assert_eq!(
             position("4453").to_string(),
@@ -408,6 +476,33 @@ mod tests {
         fn mirroring_twice_changes_nothing(picks in any::<[prop::sample::Index; 42]>()) {
             let (_, position) = game(&picks);
             prop_assert_eq!(position.mirrored().mirrored(), position);
+        }
+
+        #[test]
+        fn threats_are_the_empty_cells_that_would_win(
+            picks in any::<[prop::sample::Index; 42]>(),
+            plies in 0..30usize,
+        ) {
+            let (_, position) = game(&picks[..plies]);
+            prop_assume!(position.outcome().is_none());
+            for side in [Side::First, Side::Second] {
+                for cell in Cell::all() {
+                    let is_empty = position.piece_at(cell).is_none();
+                    let with_cell = position.pieces(side).with(cell);
+                    let wins = is_empty && with_cell.has_four();
+                    prop_assert_eq!(position.threats(side).contains(cell), wins);
+                }
+            }
+        }
+
+        #[test]
+        fn mirror_images_have_the_same_canonical_position(
+            picks in any::<[prop::sample::Index; 42]>(),
+        ) {
+            let (_, position) = game(&picks);
+            let canonical = position.canonical();
+            prop_assert_eq!(position.mirrored().canonical(), canonical);
+            prop_assert!(canonical == position || canonical == position.mirrored());
         }
 
         #[test]

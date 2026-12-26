@@ -1,0 +1,20 @@
+[package]
+name = "c4-search"
+description = "Alpha-beta search for Connect 4"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrayvec = "0.7"
+c4-core = { path = "../c4-core" }
+c4-players = { path = "../c4-players" }
+rand = "0.10"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

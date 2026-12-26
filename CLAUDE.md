@@ -143,3 +143,9 @@ first ones come from British Squares.)
   name, leave it where it is.
 - Explain an algorithm that isn't obvious in its module documentation, with a
   small example, and say in the code what each step does and why it is right.
+- Nothing in the program exists only for the tests, such as a field or an attribute.
+  Test the parts through functions that the program needs too.
+- Next to property tests, have worked examples that a reader can check by eye, such as
+  drawings of the board.
+- Test helpers that several modules of a crate share go in a `#[cfg(test)]` module named
+  for what it holds, such as `test_positions.rs`.

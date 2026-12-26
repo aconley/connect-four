@@ -207,7 +207,7 @@ fn welcome_lists_the_engines() {
     let (_, welcome) = server.connect();
     assert_eq!(
         welcome,
-        json!({"type": "welcome", "engines": ["greedy", "random", "fixed"]})
+        json!({"type": "welcome", "engines": ["easy", "medium", "hard", "greedy", "random", "fixed"]})
     );
 }
 
@@ -281,6 +281,16 @@ fn a_human_can_finish_a_game_against_greedy_on_either_side() {
         assert_eq!(winning_cells.is_empty(), drawn, "{state}");
         assert_eq!(state["legal"], json!([]));
     }
+}
+
+#[test]
+fn a_human_can_finish_a_game_against_hard() {
+    // Little time per move, or the game would take long.
+    let server = Server::start(&["--pace", "0", "--movetime", "20"]);
+    let (mut browser, _) = server.connect();
+    let state = browser.new_game(human(), engine("hard"));
+    let state = browser.play_to_the_end(state);
+    assert_eq!(state["status"]["kind"], "finished", "{state}");
 }
 
 #[test]

@@ -31,10 +31,12 @@ pub struct GameOptions {
 }
 
 impl GameOptions {
-    /// The search limits from `--movetime` and `--depth`.
-    pub fn limits(&self) -> SearchLimits {
+    /// The search limits from `--movetime` and `--depth`, or `default_move_time` if
+    /// neither is given: without any limit, a player might think for hours.
+    pub fn limits(&self, default_move_time: Duration) -> SearchLimits {
+        let move_time = self.movetime.map(Duration::from_millis);
         SearchLimits {
-            move_time: self.movetime.map(Duration::from_millis),
+            move_time: move_time.or(self.depth.is_none().then_some(default_move_time)),
             depth: self.depth,
         }
     }

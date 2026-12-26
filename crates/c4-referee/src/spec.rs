@@ -153,7 +153,7 @@ mod tests {
         let error = player_from_spec("chess", 0, TIMEOUT).err().unwrap();
         assert_eq!(
             error.to_string(),
-            r#"unknown player "chess": expected greedy, random or cmd:<command>"#
+            r#"unknown player "chess": expected easy, medium, hard, greedy, random or cmd:<command>"#
         );
     }
 }

@@ -5,6 +5,7 @@
 //! neural net, is not here.
 
 use c4_players::{GreedyPlayer, Player, RandomPlayer};
+use c4_search::{AlphaBetaPlayer, Lookahead};
 use clap::ValueEnum;
 
 /// A player that can be chosen by its name alone. The help of the command line shows
@@ -12,6 +13,12 @@ use clap::ValueEnum;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, strum::IntoStaticStr)]
 #[strum(serialize_all = "lowercase")]
 pub enum BuiltInPlayer {
+    /// Looks only at its own next move, and at whether it lets either side win soon.
+    Easy,
+    /// Looks five plies (one side's turn each) ahead.
+    Medium,
+    /// Looks as far ahead as the time allows.
+    Hard,
     /// Wins if it can, stops the opponent from winning at once, and otherwise
     /// plays near the center.
     Greedy,
@@ -43,7 +50,13 @@ impl BuiltInPlayer {
 
     /// Builds the player, whose random choices are determined by `seed`.
     pub fn build(self, seed: u64) -> Box<dyn Player> {
+        let alpha_beta = |lookahead| -> Box<dyn Player> {
+            Box::new(AlphaBetaPlayer::new(self.name(), lookahead, seed))
+        };
         match self {
+            Self::Easy => alpha_beta(Lookahead::Plies(1)),
+            Self::Medium => alpha_beta(Lookahead::Plies(5)),
+            Self::Hard => alpha_beta(Lookahead::Unlimited),
             Self::Greedy => Box::new(GreedyPlayer::new(seed)),
             Self::Random => Box::new(RandomPlayer::new(seed)),
         }
@@ -61,7 +74,7 @@ mod tests {
             assert_eq!(player.build(0).name(), player.name());
         }
         assert_eq!(BuiltInPlayer::from_name("chess"), None);
-        assert_eq!(BuiltInPlayer::from_name("Greedy"), None);
+        assert_eq!(BuiltInPlayer::from_name("Easy"), None);
     }
 
     #[test]

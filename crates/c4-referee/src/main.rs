@@ -41,7 +41,10 @@ enum Command {
     /// A subprocess that crashes, sends garbage or times out forfeits that game
     /// and every remaining one. If any game ends that way, a warning is printed
     /// and the exit status is 1. A resignation is an ordinary loss.
-    #[command(verbatim_doc_comment)]
+    #[command(
+        verbatim_doc_comment,
+        after_help = "Players get 20 ms per move unless --movetime or --depth is given."
+    )]
     Tournament(TournamentArgs),
 
     /// Play a game at the terminal against a player

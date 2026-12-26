@@ -53,9 +53,12 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// Number of cells.
+    pub const COUNT: usize = Column::COUNT * Row::COUNT;
+
     /// All cells, column by column from the left, each from the bottom up.
     #[inline]
-    pub(crate) fn all() -> impl Iterator<Item = Self> {
+    pub fn all() -> impl Iterator<Item = Self> {
         Column::all().flat_map(|column| Row::all().map(move |row| Self { column, row }))
     }
 }

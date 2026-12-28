@@ -3,7 +3,14 @@ import { userEvent } from "@testing-library/user-event";
 import { act, StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
-import type { GameState, MoveValue, ServerMessage, Side, Welcome } from "./messages";
+import type {
+  GameState,
+  MoveValue,
+  PlayedMove,
+  ServerMessage,
+  Side,
+  Welcome,
+} from "./messages";
 
 /** Stands in for the browser's WebSocket, with the test as the server. */
 class FakeSocket extends EventTarget {
@@ -45,12 +52,17 @@ function board(...columns: Side[][]): Side[][] {
   return Array.from({ length: 7 }, (_, column) => columns[column] ?? []);
 }
 
+/** Moves in these columns, without evaluations. */
+function played(...columns: string[]): PlayedMove[] {
+  return columns.map((column) => ({ column }));
+}
+
 /** The game after 1. 4 4. */
 function state(changes: Partial<GameState> = {}): GameState {
   return {
     type: "state",
     players: { first: "human", second: "human" },
-    moves: ["4", "4"],
+    moves: played("4", "4"),
     board: board([], [], [], ["first", "second"]),
     winning_cells: [],
     to_move: "first",
@@ -106,7 +118,7 @@ test("the form starts the game that was set up", async () => {
 });
 
 test("moves are listed by turn", () => {
-  renderGame(state({ moves: ["4", "4", "3"] }));
+  renderGame(state({ moves: played("4", "4", "3") }));
   const rows = within(screen.getByRole("table")).getAllByRole("row");
   expect(rows.map((row) => row.textContent)).toEqual(["TurnRedYellow", "144", "23"]);
 });
@@ -138,7 +150,7 @@ test.each<[string, Partial<GameState>]>([
   ["Yellow (greedy) played 4. Red to move.", {}],
   [
     "Yellow (greedy) is thinking…",
-    { moves: ["4"], to_move: "second", status: { kind: "engine_turn" } },
+    { moves: played("4"), to_move: "second", status: { kind: "engine_turn" } },
   ],
 ])("against an engine the status line says: %s", (text, changes) => {
   renderGame(
@@ -220,7 +232,7 @@ test("the winning cells are marked", () => {
   const cells = [0, 1, 2, 3].map((row) => ({ column: "1", row }));
   renderGame(
     state({
-      moves: ["1", "2", "1", "2", "1", "2", "1"],
+      moves: played("1", "2", "1", "2", "1", "2", "1"),
       board: board(["first", "first", "first", "first"], ["second", "second", "second"]),
       winning_cells: cells,
       legal: [],
@@ -252,7 +264,7 @@ test("only a new piece gets a new element", () => {
   const before = [...document.querySelectorAll("circle.piece")];
   socket.receive(
     state({
-      moves: ["4", "4", "1"],
+      moves: played("4", "4", "1"),
       board: board(["first"], [], [], ["first", "second"]),
     }),
   );
@@ -269,7 +281,7 @@ test("a column keeps the keyboard focus after it is played", async () => {
   await userEvent.keyboard("{Enter}");
   socket.receive(
     state({
-      moves: ["4", "4", "2"],
+      moves: played("4", "4", "2"),
       board: board([], ["first"], [], ["first", "second"]),
       legal: [],
       status: { kind: "engine_turn" },
@@ -451,4 +463,88 @@ test("a full column and a finished game have no values", () => {
   );
   expect(drawnValues()).toEqual([]);
   expect(screen.queryByText(/the side to move wins/)).toBeNull();
+});
+
+/** A game against an engine with each kind of evaluation. */
+function evaluatedGame(): GameState {
+  const evaluations: PlayedMove["evaluation"][] = [
+    { kind: "estimate", score: 35, depth: 14 },
+    { kind: "estimate", score: -35, depth: 1 },
+    { kind: "estimate", score: 0, depth: 14 },
+    { kind: "certain", result: "win", moves: 4 },
+    { kind: "certain", result: "loss", moves: 7 },
+    { kind: "certain", result: "draw" },
+  ];
+  // Every second move is the human's, which has no evaluation.
+  const moves = evaluations.flatMap((evaluation) => [
+    { column: "1" },
+    { column: "2", evaluation },
+  ]);
+  return state({ players: { first: "human", second: { engine: "hard" } }, moves });
+}
+
+function enginesCheckbox(): HTMLInputElement {
+  return screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Show what the engines think",
+  });
+}
+
+function drawnEvaluations(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(".evaluation")];
+}
+
+test("two humans are not offered what engines think", () => {
+  renderGame(state());
+  expect(
+    screen.queryByRole("checkbox", { name: "Show what the engines think" }),
+  ).toBeNull();
+});
+
+test("what the engines think is hidden until asked for", async () => {
+  const socket = renderGame(evaluatedGame());
+  expect(enginesCheckbox().checked).toBe(false);
+  expect(drawnEvaluations()).toEqual([]);
+  const sentBefore = socket.sent.length;
+  await userEvent.click(enginesCheckbox());
+  expect(
+    drawnEvaluations().map((drawn) => drawn.querySelector("[aria-hidden]")?.textContent),
+  ).toEqual(["+35/14", "\u221235/1", "0/14", "W4", "L7", "D"]);
+  expect(screen.getByText(/the engine is certain to win/)).toBeDefined();
+  // Only the page needs to know.
+  expect(socket.sent).toHaveLength(sentBefore);
+  await userEvent.click(enginesCheckbox());
+  expect(drawnEvaluations()).toEqual([]);
+  expect(screen.queryByText(/the engine is certain to win/)).toBeNull();
+});
+
+test("an evaluation says in words what it means, and has its color", async () => {
+  renderGame(evaluatedGame());
+  await userEvent.click(enginesCheckbox());
+  expect(drawnEvaluations().map((drawn) => drawn.title)).toEqual([
+    "estimated at +35, looking 14 moves ahead",
+    "estimated at \u221235, looking 1 move ahead",
+    "estimated at 0, looking 14 moves ahead",
+    "win in 4",
+    "loss in 7",
+    "draw",
+  ]);
+  expect(drawnEvaluations().map((drawn) => drawn.className)).toEqual([
+    "evaluation",
+    "evaluation",
+    "evaluation",
+    "evaluation win",
+    "evaluation loss",
+    "evaluation draw",
+  ]);
+});
+
+test("what the engines think is still shown in the next game", async () => {
+  const socket = renderGame(evaluatedGame());
+  await userEvent.click(enginesCheckbox());
+  socket.receive(state({ moves: [], can_undo: false }));
+  // Two people play, so nothing about engines is left.
+  expect(document.querySelector(".with-evaluations")).toBeNull();
+  socket.receive(evaluatedGame());
+  expect(enginesCheckbox().checked).toBe(true);
+  expect(drawnEvaluations()).toHaveLength(6);
 });

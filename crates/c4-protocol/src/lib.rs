@@ -55,6 +55,22 @@
 //! {"reply":"resign"}
 //! ```
 //!
+//! With its move, an engine may say what it thinks of the position it moves in, always
+//! for its own side. Without an `evaluation` it says nothing. Otherwise it is certain how
+//! the game ends if nobody makes a mistake from here on, or it estimates:
+//!
+//! ```json
+//! {"reply":"move","column":"4","evaluation":{"kind":"certain","result":"win","moves":4}}
+//! {"reply":"move","column":"4","evaluation":{"kind":"certain","result":"draw"}}
+//! {"reply":"move","column":"4","evaluation":{"kind":"estimate","score":35,"depth":14}}
+//! ```
+//!
+//! `result` is `win`, `draw` or `loss`. With `win` and `loss`, `moves` is how many more
+//! pieces the winner drops, including the winning one; the engine may have missed a
+//! quicker win. A `score` is a whole number, higher
+//! is better for the engine, in no particular unit. `depth` is how far the engine looked
+//! ahead, in moves of either side.
+//!
 //! To any command that cannot be carried out, with a reason on one line. This
 //! includes a line that is not a command, a `choose` in a finished game and a
 //! `choose` before the first successful `new-game`. The engine then goes on to
@@ -68,7 +84,7 @@
 //! ends.
 
 use c4_core::Column;
-use c4_players::SearchLimits;
+use c4_players::{ChosenMove, SearchLimits};
 use serde::{Deserialize, Serialize};
 
 /// The version of the protocol that this crate describes.
@@ -109,11 +125,8 @@ pub enum Reply {
     },
     /// The engine is ready for the new game.
     Ready {},
-    /// The move that the engine chose.
-    Move {
-        /// The column to drop a piece into.
-        column: Column,
-    },
+    /// The move that the engine chose, and what it thinks of the position.
+    Move(ChosenMove),
     /// The engine gives up the game.
     Resign {},
     /// The command could not be carried out.

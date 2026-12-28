@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use c4_core::{Cell, Column, Outcome, Position, Row, Side};
-use c4_players::{Game, PlayerError, SearchLimits};
+use c4_players::{ChosenMove, Evaluation, Game, PlayerError, SearchLimits};
 use c4_solver::Solver;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -43,6 +43,8 @@ impl Settings {
 /// waits for them, so a human can undo or start again while one is thinking.
 pub struct Session {
     game: Game,
+    /// What the player of each move of `game` thought, in the same order.
+    evaluations: Vec<Evaluation>,
     /// The players, indexed by `Side as usize`.
     seats: [Seat; 2],
     /// See [`Settings::pace`].
@@ -87,6 +89,7 @@ impl Session {
         });
         let mut session = Self {
             game: Game::new(),
+            evaluations: Vec::new(),
             seats,
             pace: settings.pace,
             revision: 0,
@@ -105,6 +108,7 @@ impl Session {
             "it is not a human's turn"
         );
         self.game.play(column)?;
+        self.evaluations.push(Evaluation::NotGiven);
         self.begin_turn();
         Ok(())
     }
@@ -114,6 +118,7 @@ impl Session {
         let index = self.last_human_move().context("nothing to undo")?;
         while self.game.moves().len() > index {
             self.game.undo();
+            self.evaluations.pop();
         }
         self.begin_turn();
         Ok(())
@@ -123,18 +128,19 @@ impl Session {
     /// records why there is none. Waits forever if no engine is to move.
     /// Nothing is lost if the future is dropped before it completes.
     pub async fn engine_moved(&mut self) {
-        let column = loop {
+        let chosen = loop {
             let answer = self.answers.recv().await;
             let answer = answer.expect("the session holds a sender");
             if answer.revision == self.revision {
-                break answer.column;
+                break answer.chosen;
             }
         };
-        match column {
-            Ok(column) => {
+        match chosen {
+            Ok(chosen) => {
                 // The revision shows that the game is the one that the engine saw.
-                let played = self.game.play(column);
+                let played = self.game.play(chosen.column);
                 played.expect("the engine's thread checks that its move is legal");
+                self.evaluations.push(chosen.evaluation);
                 self.begin_turn();
             }
             Err(error) => self.engine_error = Some(error),
@@ -161,12 +167,14 @@ impl Session {
                     .collect()
             })
             .collect();
+        let moves = self.game.moves().iter().zip(&self.evaluations);
+        let moves = moves.map(|(&column, &evaluation)| ChosenMove { column, evaluation });
         GameState {
             players: Players {
                 first: self.seat(Side::First).choice(),
                 second: self.seat(Side::Second).choice(),
             },
-            moves: self.game.moves().to_vec(),
+            moves: moves.collect(),
             board,
             winning_cells: position.winning_cells().collect(),
             to_move: position.to_move(),

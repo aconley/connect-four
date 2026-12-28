@@ -102,12 +102,12 @@ fn grade(
     let name = player.name().to_owned();
     let mut moves = MoveGrades::default();
     for (game, graded) in positions {
-        let column = player
+        let chosen = player
             .new_game()
             .and_then(|()| player.choose_move(game, limits))
             .with_context(|| name.clone())?;
         moves
-            .add(graded, column)
+            .add(graded, chosen.column)
             .with_context(|| format!("{name} chose an illegal move"))?;
     }
     Ok(PlayerGrades { name, moves })

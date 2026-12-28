@@ -73,10 +73,10 @@ fn choose<P: Player + ?Sized>(player: &mut P, game: &Game, limits: &SearchLimits
         return error("the game is over");
     }
     match player.choose_move(game, limits) {
-        Ok(column) if game.position().is_legal(column) => Reply::Move { column },
+        Ok(chosen) if game.position().is_legal(chosen.column) => Reply::Move(chosen),
         Err(PlayerError::Resigned) => Reply::Resign {},
         // The rest are player bugs or breakdowns.
-        Ok(column) => error(format!("chose illegal move {column}")),
+        Ok(chosen) => error(format!("chose illegal move {}", chosen.column)),
         Err(PlayerError::Failed(reason)) => error(reason),
         Err(PlayerError::GameOver) => error("said that the game is over, but it is not"),
     }
@@ -92,7 +92,7 @@ fn error(message: impl Into<String>) -> Reply {
 #[cfg(test)]
 mod tests {
     use c4_core::Column;
-    use c4_players::GreedyPlayer;
+    use c4_players::{ChosenMove, GreedyPlayer};
 
     use super::*;
 
@@ -189,8 +189,8 @@ mod tests {
             &mut self,
             _game: &Game,
             _limits: &SearchLimits,
-        ) -> Result<Column, PlayerError> {
-            self.choice.clone()
+        ) -> Result<ChosenMove, PlayerError> {
+            self.choice.clone().map(ChosenMove::without_evaluation)
         }
     }
 

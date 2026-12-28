@@ -4,8 +4,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
-use c4_core::Column;
-use c4_players::{Game, Player, PlayerError, SearchLimits};
+use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 use c4_protocol::{Command, PROTOCOL_VERSION, Reply};
 use serde::Serialize;
 use wait_timeout::ChildExt;
@@ -175,7 +174,11 @@ impl Player for SubprocessPlayer {
     /// Asks the engine for a move in `game`: sends `choose` with the whole move
     /// list and `limits`, and waits for the move. The move is not checked for
     /// legality. In a finished game the engine is not asked.
-    fn choose_move(&mut self, game: &Game, limits: &SearchLimits) -> Result<Column, PlayerError> {
+    fn choose_move(
+        &mut self,
+        game: &Game,
+        limits: &SearchLimits,
+    ) -> Result<ChosenMove, PlayerError> {
         if game.is_over() {
             return Err(PlayerError::GameOver);
         }
@@ -187,7 +190,7 @@ impl Player for SubprocessPlayer {
             .move_time
             .map(|t| t.saturating_add(self.reply_timeout));
         match self.exchange(&choose, timeout)? {
-            Reply::Move { column } => Ok(column),
+            Reply::Move(chosen) => Ok(chosen),
             Reply::Resign {} => Err(PlayerError::Resigned),
             other => Err(self.fail(format!("`choose` was answered with {}", json(&other)))),
         }

@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use std::time::Duration;
 
 use c4_core::Column;
-use c4_players::SearchLimits;
+use c4_players::{ChosenMove, Evaluation, ForcedResult, SearchLimits};
 use c4_protocol::{Command, Reply};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -59,10 +59,31 @@ fn every_documented_reply_parses_and_prints_back() {
     check(r#"{"reply":"ready"}"#, Reply::Ready {});
     check(
         r#"{"reply":"move","column":"4"}"#,
-        Reply::Move {
-            column: column("4"),
-        },
+        Reply::Move(ChosenMove::without_evaluation(column("4"))),
     );
+    for (line, evaluation) in [
+        (
+            r#"{"reply":"move","column":"4","evaluation":{"kind":"certain","result":"win","moves":4}}"#,
+            Evaluation::Certain(ForcedResult::Win { moves: 4 }),
+        ),
+        (
+            r#"{"reply":"move","column":"4","evaluation":{"kind":"certain","result":"draw"}}"#,
+            Evaluation::Certain(ForcedResult::Draw {}),
+        ),
+        (
+            r#"{"reply":"move","column":"4","evaluation":{"kind":"estimate","score":35,"depth":14}}"#,
+            Evaluation::Estimate {
+                score: 35,
+                depth: 14,
+            },
+        ),
+    ] {
+        let chosen = ChosenMove {
+            column: column("4"),
+            evaluation,
+        };
+        check(line, Reply::Move(chosen));
+    }
     check(r#"{"reply":"resign"}"#, Reply::Resign {});
     check(
         r#"{"reply":"error","message":"the game is over"}"#,
@@ -94,6 +115,9 @@ fn unknown_commands_fields_and_columns_are_rejected() {
         r#"{"reply":"ready","version":1}"#,
         r#"{"reply":"resign","column":"1"}"#,
         r#"{"reply":"move","column":"0"}"#,
+        r#"{"reply":"move","column":"1","score":3}"#,
+        r#"{"reply":"move","column":"1","evaluation":{"kind":"guess"}}"#,
+        r#"{"reply":"move","column":"1","evaluation":{"kind":"estimate","score":3}}"#,
     ] {
         assert!(serde_json::from_str::<Reply>(line).is_err(), "{line}");
     }

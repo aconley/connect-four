@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use arrayvec::ArrayVec;
 use c4_core::{Cell, Column, Position};
-use c4_players::{Game, Player, PlayerError, SearchLimits};
+use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -46,6 +46,11 @@ impl Lookahead {
 /// It stops in the middle of a search when the time is up, so it keeps to a time
 /// limit within about a millisecond. Without a time or depth limit,
 /// [`Lookahead::Unlimited`] may think for a very long time early in a game.
+///
+/// With its move it says what it thinks of the position: how the game ends if it has
+/// seen that, and an estimate otherwise. In rare cases there is a quicker win than the
+/// one that it is certain of, if that one comes from what an earlier, deeper search
+/// remembered.
 pub struct AlphaBetaPlayer {
     name: &'static str,
     lookahead: Lookahead,
@@ -67,7 +72,7 @@ impl AlphaBetaPlayer {
 
     /// The best move that it finds by looking one ply ahead, then two, and so on, until
     /// the result is certain or it meets a limit. The game must not be over.
-    fn best_column(&mut self, position: &Position, limits: &SearchLimits) -> Column {
+    fn best_move(&mut self, position: &Position, limits: &SearchLimits) -> ChosenMove {
         // A time too long to add to the clock is no limit.
         let deadline = limits
             .move_time
@@ -84,6 +89,8 @@ impl AlphaBetaPlayer {
             .searcher
             .search(position, &columns, 1, None)
             .expect("a search without a deadline finishes");
+        // How far the search that found `best` looked.
+        let mut best_depth = 1;
         for depth in 2..=max_depth {
             if best.value.is_decided() {
                 break;
@@ -92,11 +99,14 @@ impl AlphaBetaPlayer {
             // that move unless another turns out to be better.
             move_to_front(&mut columns, best.column);
             match self.searcher.search(position, &columns, depth, deadline) {
-                Ok(deeper) => best = deeper,
+                Ok(deeper) => (best, best_depth) = (deeper, depth),
                 Err(OutOfTime) => break,
             }
         }
-        best.column
+        ChosenMove {
+            column: best.column,
+            evaluation: best.value.evaluation(position.piece_count(), best_depth),
+        }
     }
 }
 
@@ -133,12 +143,16 @@ impl Player for AlphaBetaPlayer {
         Ok(())
     }
 
-    fn choose_move(&mut self, game: &Game, limits: &SearchLimits) -> Result<Column, PlayerError> {
+    fn choose_move(
+        &mut self,
+        game: &Game,
+        limits: &SearchLimits,
+    ) -> Result<ChosenMove, PlayerError> {
         let position = game.position();
         if position.is_over() {
             return Err(PlayerError::GameOver);
         }
-        Ok(self.best_column(position, limits))
+        Ok(self.best_move(position, limits))
     }
 }
 
@@ -148,7 +162,7 @@ mod tests {
     use std::time::Duration;
 
     use c4_core::{Outcome, Side};
-    use c4_players::{GreedyPlayer, RandomPlayer};
+    use c4_players::{Evaluation, ForcedResult, GreedyPlayer, RandomPlayer};
 
     use super::*;
 
@@ -183,7 +197,7 @@ mod tests {
     }
 
     fn choose(player: &mut dyn Player, game: &Game, limits: &SearchLimits) -> String {
-        player.choose_move(game, limits).unwrap().to_string()
+        player.choose_move(game, limits).unwrap().column.to_string()
     }
 
     /// Plays `game` to its end.
@@ -198,7 +212,7 @@ mod tests {
                 Side::First => &mut *first,
                 Side::Second => &mut *second,
             };
-            let column = player.choose_move(&game, limits).unwrap();
+            let column = player.choose_move(&game, limits).unwrap().column;
             game.play(column).unwrap();
         }
         game
@@ -217,7 +231,7 @@ mod tests {
                 // Four random moves, which is too few to end a game.
                 let mut opening = Game::new();
                 for _ in 0..4 {
-                    let column = opener.choose_move(&opening, &limits).unwrap();
+                    let column = opener.choose_move(&opening, &limits).unwrap().column;
                     opening.play(column).unwrap();
                 }
                 for side in [Side::First, Side::Second] {
@@ -245,6 +259,46 @@ mod tests {
             let column = choose(&mut player, &game("121212"), &SearchLimits::default());
             assert_eq!(column, "1", "{lookahead:?}");
         }
+    }
+
+    /// What `player` thinks of the position after `moves`.
+    fn evaluation(lookahead: Lookahead, moves: &str, limits: &SearchLimits) -> Evaluation {
+        let mut player = player(lookahead, 0);
+        player.choose_move(&game(moves), limits).unwrap().evaluation
+    }
+
+    #[test]
+    fn a_win_at_once_is_certain() {
+        for lookahead in LOOKAHEADS {
+            assert_eq!(
+                evaluation(lookahead, "121212", &SearchLimits::default()),
+                Evaluation::Certain(ForcedResult::Win { moves: 1 }),
+                "{lookahead:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_draw_is_certain_once_the_search_reaches_the_end() {
+        // 28 pieces, so 14 cells are empty.
+        let moves = "41376533751655444343354577776";
+        let empty = (Cell::COUNT - moves.len()) as u32;
+        let to_the_end = evaluation(Lookahead::Unlimited, moves, &SearchLimits::default());
+        assert_eq!(to_the_end, Evaluation::Certain(ForcedResult::Draw {}));
+        let one_short = evaluation(Lookahead::Unlimited, moves, &depth_limit(empty - 1));
+        assert!(
+            matches!(one_short, Evaluation::Estimate { .. }),
+            "{one_short:?}"
+        );
+    }
+
+    #[test]
+    fn an_undecided_position_is_estimated_at_the_depth_searched() {
+        let found = evaluation(Lookahead::Plies(5), "", &depth_limit(3));
+        assert!(
+            matches!(found, Evaluation::Estimate { depth: 3, .. }),
+            "{found:?}"
+        );
     }
 
     #[test]

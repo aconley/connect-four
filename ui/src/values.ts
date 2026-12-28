@@ -1,6 +1,6 @@
-/** What the analysis says about the columns of the board. */
+/** What the analysis and the engines say about moves. */
 
-import type { GameState, MoveValue } from "./messages";
+import type { Evaluation, ForcedResult, GameState, MoveValue } from "./messages";
 
 const ROWS = 6;
 
@@ -61,7 +61,8 @@ function rank(value: MoveValue): number {
   }
 }
 
-function describe(value: MoveValue): { short: string; words: string } {
+/** A result in a few characters, and in words. */
+function describe(value: ForcedResult): { short: string; words: string } {
   switch (value.result) {
     case "win":
       return { short: `W${value.moves}`, words: `win in ${value.moves}` };
@@ -70,4 +71,25 @@ function describe(value: MoveValue): { short: string; words: string } {
     case "loss":
       return { short: `L${value.moves}`, words: `loss in ${value.moves}` };
   }
+}
+
+/** Whether an engine plays either side. */
+export function hasEngine(game: GameState): boolean {
+  return Object.values(game.players).some((player) => player !== "human");
+}
+
+/** An engine's evaluation in a few characters, and in words. */
+export function describeEvaluation(evaluation: Evaluation): {
+  short: string;
+  words: string;
+} {
+  if (evaluation.kind === "certain") return describe(evaluation);
+  const { score, depth } = evaluation;
+  // With a minus sign, which is as wide as a plus.
+  const signed = score > 0 ? `+${score}` : String(score).replace("-", "\u2212");
+  const moves = depth === 1 ? "move" : "moves";
+  return {
+    short: `${signed}/${depth}`,
+    words: `estimated at ${signed}, looking ${depth} ${moves} ahead`,
+  };
 }

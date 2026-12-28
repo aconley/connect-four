@@ -31,13 +31,26 @@
 //!
 //! ```json
 //! {"type":"state","players":{"first":"human","second":{"engine":"greedy"}},
-//!  "moves":["4","4"],"board":[[],[],[],["first","second"],[],[],[]],
+//!  "moves":[{"column":"4"},{"column":"4"}],"board":[[],[],[],["first","second"],[],[],[]],
 //!  "winning_cells":[],"to_move":"first","legal":["1","2","3","4","5","6","7"],
 //!  "can_undo":true,"status":{"kind":"human_turn"},"analysis":{"kind":"off"}}
 //! ```
 //!
-//! - `moves` has the columns of the moves so far. The sides alternate, starting
-//!   with the first.
+//! - `moves` has the moves so far. The sides alternate, starting with the first. A move
+//!   of an engine that judges positions also has an `evaluation`: what the engine thought
+//!   of the position it moved in, for its own side.
+//!
+//!   ```json
+//!   [{"column":"4","evaluation":{"kind":"certain","result":"win","moves":21}},
+//!    {"column":"4","evaluation":{"kind":"estimate","score":-35,"depth":14}},
+//!    {"column":"3"}]
+//!   ```
+//!
+//!   `certain` means that the engine knows how the game ends if nobody makes a mistake,
+//!   with `result` and `moves` as in `analysis` below, except that the engine may have
+//!   missed a quicker win. An `estimate` has a `score`, higher
+//!   being better for the engine, in no particular unit, and the `depth` that the engine
+//!   looked ahead, in moves of either side.
 //! - `board` has for each column, from the left, whose pieces are in it, from
 //!   the bottom up.
 //! - `winning_cells` has the cells of the lines of four or more that won the
@@ -70,6 +83,7 @@
 //! reply. The latest `state` is always the current one.
 
 use c4_core::{Cell, Column, Side};
+use c4_players::{ChosenMove, ForcedResult};
 use serde::{Deserialize, Serialize};
 
 /// A message from the browser. See the [module documentation](self).
@@ -138,7 +152,7 @@ pub struct GameState {
     /// Who plays each side.
     pub players: Players,
     /// The moves so far, oldest first.
-    pub moves: Vec<Column>,
+    pub moves: Vec<ChosenMove>,
     /// The pieces in each column, from the left, each column from the bottom up.
     pub board: Vec<Vec<Side>>,
     /// The cells of the lines that won the game.
@@ -176,25 +190,7 @@ pub struct MoveValue {
     pub column: Column,
     /// How the game ends after it if nobody makes a mistake.
     #[serde(flatten)]
-    pub result: MoveResult,
-}
-
-/// How a game ends under perfect play, for one side.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "result", rename_all = "snake_case")]
-pub enum MoveResult {
-    /// The side wins.
-    Win {
-        /// How many more pieces it drops, including the winning one.
-        moves: usize,
-    },
-    /// Neither side can force a win.
-    Draw,
-    /// The side loses.
-    Loss {
-        /// How many more pieces the opponent drops, including the winning one.
-        moves: usize,
-    },
+    pub result: ForcedResult,
 }
 
 /// Who plays each side.
@@ -231,6 +227,7 @@ pub enum Status {
 #[cfg(test)]
 mod tests {
     use c4_core::Row;
+    use c4_players::Evaluation;
 
     use super::*;
 
@@ -268,7 +265,7 @@ mod tests {
                 first: PlayerChoice::Human,
                 second: PlayerChoice::Engine("greedy".to_owned()),
             },
-            moves: vec![four, four],
+            moves: vec![ChosenMove::without_evaluation(four); 2],
             board,
             winning_cells: vec![Cell {
                 column: four,
@@ -284,9 +281,36 @@ mod tests {
             serde_json::to_string(&state).unwrap(),
             concat!(
                 r#"{"type":"state","players":{"first":"human","second":{"engine":"greedy"}},"#,
-                r#""moves":["4","4"],"board":[[],[],[],["first","second"],[],[],[]],"#,
+                r#""moves":[{"column":"4"},{"column":"4"}],"board":[[],[],[],["first","second"],[],[],[]],"#,
                 r#""winning_cells":[{"column":"4","row":0}],"to_move":"first","legal":["4"],"#,
                 r#""can_undo":true,"status":{"kind":"human_turn"},"analysis":{"kind":"off"}}"#,
+            )
+        );
+    }
+
+    #[test]
+    fn moves_with_evaluations_are_written_as_documented() {
+        let chosen = |column: &str, evaluation| ChosenMove {
+            column: column.parse().unwrap(),
+            evaluation,
+        };
+        let moves = [
+            chosen("4", Evaluation::Certain(ForcedResult::Win { moves: 21 })),
+            chosen(
+                "4",
+                Evaluation::Estimate {
+                    score: -35,
+                    depth: 14,
+                },
+            ),
+            chosen("3", Evaluation::NotGiven),
+        ];
+        assert_eq!(
+            serde_json::to_string(&moves).unwrap(),
+            concat!(
+                r#"[{"column":"4","evaluation":{"kind":"certain","result":"win","moves":21}},"#,
+                r#"{"column":"4","evaluation":{"kind":"estimate","score":-35,"depth":14}},"#,
+                r#"{"column":"3"}]"#,
             )
         );
     }
@@ -299,9 +323,9 @@ mod tests {
         };
         let analysis = Analysis::On {
             values: vec![
-                value("1", MoveResult::Draw),
-                value("2", MoveResult::Loss { moves: 7 }),
-                value("4", MoveResult::Win { moves: 4 }),
+                value("1", ForcedResult::Draw {}),
+                value("2", ForcedResult::Loss { moves: 7 }),
+                value("4", ForcedResult::Win { moves: 4 }),
             ],
         };
         assert_eq!(

@@ -287,3 +287,42 @@ button:hover:enabled {
   color: var(--muted);
   font-weight: normal;
 }
+
+/* The column numbers stay in line when what the engines think follows them. */
+.moves.with-evaluations :is(thead th, td) {
+  text-align: left;
+}
+
+.moves.with-evaluations :is(th, td):first-child {
+  width: 20%;
+}
+
+.moves.with-evaluations :is(th, td):not(:first-child) {
+  width: 40%;
+}
+
+.evaluation {
+  margin-left: 0.25rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  /* Another program can send a number of any length. */
+  overflow-wrap: anywhere;
+}
+
+/* Read out, but not seen. */
+.for-screen-readers {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.evaluation.win {
+  color: var(--win);
+}
+
+.evaluation.loss {
+  color: var(--loss);
+}

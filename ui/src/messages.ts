@@ -41,7 +41,7 @@ export interface Welcome {
 export interface GameState {
   type: "state";
   players: Record<Side, Player>;
-  moves: Column[];
+  moves: PlayedMove[];
   /** For each column, from the left, whose pieces are in it, from the bottom up. */
   board: Side[][];
   /** The cells of the lines that won; empty while nobody has won. */
@@ -60,15 +60,32 @@ export interface GameState {
  */
 export type Analysis = { kind: "off" } | { kind: "on"; values: MoveValue[] };
 
+/** What a move is worth to the side that makes it. */
+export type MoveValue = { column: Column } & ForcedResult;
+
 /**
- * What a move is worth to the side that makes it. `moves` is how many more pieces the
- * winner drops, including the winning one.
+ * How a game ends for one side if nobody makes a mistake. `moves` is how many more
+ * pieces the winner drops, including the winning one.
  */
-export type MoveValue = { column: Column } & (
+export type ForcedResult =
   | { result: "win"; moves: number }
   | { result: "draw" }
-  | { result: "loss"; moves: number }
-);
+  | { result: "loss"; moves: number };
+
+/**
+ * What an engine thought of the position it moved in, for its own side. An estimate's
+ * `score` is higher the better, in no particular unit, and `depth` is how many moves of
+ * either side the engine looked ahead.
+ */
+export type Evaluation =
+  | ({ kind: "certain" } & ForcedResult)
+  | { kind: "estimate"; score: number; depth: number };
+
+/** A move of the game, with what its engine thought, if it said. */
+export interface PlayedMove {
+  column: Column;
+  evaluation?: Evaluation;
+}
 
 export type Status =
   | { kind: "human_turn" }

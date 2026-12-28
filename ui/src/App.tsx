@@ -1,12 +1,15 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { GameView } from "./GameView";
 import { MoveList } from "./MoveList";
 import { defaultGame, SetupForm } from "./SetupForm";
 import { useServer } from "./useServer";
+import { hasEngine } from "./values";
 
 export function App() {
   const { status, welcome, game, error, send, reconnect } = useServer();
   const isOpen = status === "open";
+  // Only the page needs to know, and it holds for later games too.
+  const [showEvaluations, setShowEvaluations] = useState(false);
 
   // Start a game as soon as the server is ready.
   useEffect(() => {
@@ -27,13 +30,24 @@ export function App() {
         </p>
       )}
       <div className="columns">
-        {game && <GameView game={game} isOpen={isOpen} send={send} />}
+        {game && (
+          <GameView
+            game={game}
+            isOpen={isOpen}
+            send={send}
+            showEvaluations={showEvaluations}
+            onShowEvaluations={setShowEvaluations}
+          />
+        )}
         <aside>
           {/* Reconnecting resets the form, since the server may offer other engines. */}
           {welcome && <SetupForm welcome={welcome} isEnabled={isOpen} onStart={send} />}
           {game && (
             <section aria-label="Moves">
-              <MoveList moves={game.moves} />
+              <MoveList
+                moves={game.moves}
+                showEvaluations={showEvaluations && hasEngine(game)}
+              />
             </section>
           )}
         </aside>

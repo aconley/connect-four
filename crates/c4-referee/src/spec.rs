@@ -3,8 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use c4_built_in::BuiltInPlayer;
-use c4_core::Column;
-use c4_players::{Game, Player, PlayerError, SearchLimits};
+use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 
 use crate::subprocess::SubprocessPlayer;
 
@@ -96,7 +95,11 @@ impl Player for SeededPlayer {
         self.player.stop_when(stop);
     }
 
-    fn choose_move(&mut self, game: &Game, limits: &SearchLimits) -> Result<Column, PlayerError> {
+    fn choose_move(
+        &mut self,
+        game: &Game,
+        limits: &SearchLimits,
+    ) -> Result<ChosenMove, PlayerError> {
         self.player.choose_move(game, limits)
     }
 }

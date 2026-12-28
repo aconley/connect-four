@@ -34,7 +34,7 @@ export function describeAnalysis(game: GameState): string {
 
 /** A sentence about the move just made, or nothing if a human made it. */
 function describeLastMove(game: GameState): string {
-  const move = game.moves.at(-1);
+  const move = game.moves.at(-1)?.column;
   const side = otherSide(game.to_move);
   if (move === undefined || game.players[side] === "human") return "";
   return `${describeSide(game, side)} played ${move}. `;

@@ -14,7 +14,7 @@ cargo run --release -p c4-server
 
 Then open <http://localhost:8080> and click a column to drop a piece there. Either side can be you or an engine. To play against another program that speaks the engine protocol, offer it to the page with `cargo run --release -p c4-server -- --engine "NAME=cmd:<command line>"`; `--help` lists the other options.
 
-Tick "Show what each move is worth" to see, in each column, how the game ends after that move if nobody then makes a mistake: `W4` is a win with the 4th piece from now, `L7` a loss to the opponent's 7th, and `D` a draw. The best moves have a ring. After the first few moves this takes some seconds.
+Tick "Show what each move is worth" to see, in each column, how the game ends after that move if nobody then makes a mistake: `W4` is a win with the 4th piece from now, `L7` a loss to the opponent's 7th, and `D` a draw. The best moves have a ring. After the first few moves this takes some seconds. In a game with an engine, tick "Show what the engines think" to see next to each of its moves how it judged the position: `W4`, `L7` or `D` if it was certain, and otherwise its estimate, such as `+35/14`, where higher is better for the engine, which looked 14 moves ahead. The random and greedy engines do not say.
 
 While working on the page, leave the server running and use `npm run dev` in `ui/`, which reloads as you edit.
 

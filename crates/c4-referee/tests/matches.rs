@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use c4_core::{Column, Side};
-use c4_players::{Game, Player, PlayerError, SearchLimits};
+use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 use c4_referee::{GameRecord, Termination, play_game, player_from_spec};
 #[cfg(unix)]
 use c4_referee::{TournamentSettings, run_tournament};
@@ -31,9 +31,13 @@ impl Player for BadPlayer {
         "bad"
     }
 
-    fn choose_move(&mut self, _game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
+    fn choose_move(
+        &mut self,
+        _game: &Game,
+        _limits: &SearchLimits,
+    ) -> Result<ChosenMove, PlayerError> {
         match self {
-            Self::ColumnOne => Ok(column("1")),
+            Self::ColumnOne => Ok(ChosenMove::without_evaluation(column("1"))),
             Self::Error(error) => Err(error.clone()),
         }
     }

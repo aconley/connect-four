@@ -133,6 +133,14 @@ impl Browser {
     }
 }
 
+/// The `moves` of a state in which no move has an evaluation.
+fn moves(columns: &[&str]) -> Value {
+    columns
+        .iter()
+        .map(|column| json!({ "column": column }))
+        .collect()
+}
+
 fn human() -> Value {
     json!("human")
 }
@@ -237,7 +245,7 @@ fn the_state_describes_the_game() {
         json!({
             "type": "state",
             "players": {"first": "human", "second": "human"},
-            "moves": ["4", "4"],
+            "moves": [{"column": "4"}, {"column": "4"}],
             "board": [[], [], [], ["first", "second"], [], [], []],
             "winning_cells": [],
             "to_move": "first",
@@ -419,7 +427,38 @@ fn a_move_for_an_undone_position_is_ignored() {
     assert_eq!(browser.undo()["moves"], json!([]));
     let state = browser.play("2");
     let state = browser.wait_for_engines(state);
-    assert_eq!(state["moves"], json!(["2", "6"]));
+    assert_eq!(state["moves"], moves(&["2", "6"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn evaluations_stay_with_their_moves_and_go_with_them_on_undo() {
+    let reply = concat!(
+        r#"echo '{"reply":"move","column":"5","#,
+        r#""evaluation":{"kind":"estimate","score":-3,"depth":8}}'"#,
+    );
+    let engine_script = ScriptedEngine::new("evaluates", reply);
+    let server = engine_script.serve();
+    let (mut browser, _) = server.connect();
+    browser.new_game(human(), engine("scripted"));
+    let human_move = json!({"column": "1"});
+    let engine_move = json!({
+        "column": "5",
+        "evaluation": {"kind": "estimate", "score": -3, "depth": 8},
+    });
+    let state = browser.play("1");
+    let state = browser.wait_for_engines(state);
+    assert_eq!(state["moves"], json!([human_move, engine_move]));
+    let state = browser.play("1");
+    let state = browser.wait_for_engines(state);
+    assert_eq!(
+        state["moves"],
+        json!([human_move, engine_move, human_move, engine_move])
+    );
+    assert_eq!(browser.undo()["moves"], json!([human_move, engine_move]));
+    assert_eq!(browser.undo()["moves"], json!([]));
+    // Nothing is left over for the next move.
+    assert_eq!(browser.play("2")["moves"], moves(&["2"]));
 }
 
 /// Waits until `path` exists.
@@ -473,7 +512,7 @@ fn a_move_for_an_abandoned_game_is_ignored() {
     let state = browser.new_game(engine("scripted"), human());
     assert_eq!(state["status"]["kind"], "engine_turn");
     let state = browser.receive();
-    assert_eq!(state["moves"], json!(["7"]));
+    assert_eq!(state["moves"], moves(&["7"]));
     std::fs::remove_dir(first).unwrap();
 }
 
@@ -530,7 +569,7 @@ fn an_engine_that_dies_is_restarted_after_an_undo() {
     browser.undo();
     let state = browser.play("2");
     let state = browser.wait_for_engines(state);
-    assert_eq!(state["moves"], json!(["2", "5"]));
+    assert_eq!(state["moves"], moves(&["2", "5"]));
 }
 
 #[test]
@@ -596,7 +635,7 @@ fn bad_messages_get_an_error_and_change_nothing() {
         assert!(text.contains(mentioned), "{text}");
     }
     let mut after = browser.play("1");
-    assert_eq!(after["moves"], json!(["1"]));
+    assert_eq!(after["moves"], moves(&["1"]));
     after = browser.undo();
     assert_eq!(after, before);
 }
@@ -609,7 +648,7 @@ fn each_connection_has_its_own_game() {
     one.new_game(human(), human());
     two.new_game(human(), human());
     one.play("1");
-    assert_eq!(two.play("7")["moves"], json!(["7"]));
+    assert_eq!(two.play("7")["moves"], moves(&["7"]));
 }
 
 #[test]

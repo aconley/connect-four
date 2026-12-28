@@ -9,10 +9,10 @@ use std::sync::{Arc, mpsc as std_mpsc};
 use std::thread;
 
 use c4_core::Position;
-use c4_solver::{MoveScore, Score, Solver};
+use c4_solver::{MoveScore, Solver};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::message::{Analysis, MoveResult, MoveValue};
+use crate::message::{Analysis, MoveValue};
 
 /// Analyzes the games of one browser, while that is turned on. At most one position is
 /// analyzed at a time.
@@ -104,9 +104,8 @@ impl Analyst {
             current.scores.push(score);
         }
         current.scores.sort_by_key(|score| score.column);
-        let pieces = position.piece_count();
         let values = current.scores.iter().map(|&MoveScore { column, score }| {
-            let result = result_of(score, pieces);
+            let result = score.forced_result(position);
             MoveValue { column, result }
         });
         Analysis::On {
@@ -148,43 +147,6 @@ impl PositionAnalysis {
             cancel,
             incoming,
             scores: Vec::new(),
-        }
-    }
-}
-
-/// What a `score` means for the side that moves in a position with `pieces` pieces.
-fn result_of(score: Score, pieces: usize) -> MoveResult {
-    // The sides take turns, so the winner's pieces are every second one of those that
-    // are still to come: from the next one for the side to move, and from the one
-    // after that for its opponent.
-    let to_come = score.final_pieces() - pieces;
-    if score.is_win() {
-        let moves = to_come.div_ceil(2);
-        MoveResult::Win { moves }
-    } else if score.is_loss() {
-        let moves = to_come / 2;
-        MoveResult::Loss { moves }
-    } else {
-        MoveResult::Draw
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_winners_pieces_are_counted_from_the_position() {
-        // With 22 pieces: X wins with the next one, or O with the one after, or later.
-        for (number, expected) in [
-            (20, MoveResult::Win { moves: 1 }),
-            (18, MoveResult::Win { moves: 2 }),
-            (-19, MoveResult::Loss { moves: 1 }),
-            (-17, MoveResult::Loss { moves: 2 }),
-            (0, MoveResult::Draw),
-        ] {
-            let score = Score::try_from(number).unwrap();
-            assert_eq!(result_of(score, 22), expected, "{number}");
         }
     }
 }

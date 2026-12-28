@@ -7,8 +7,8 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use c4_core::{Column, IllegalMove};
-use c4_players::{Game, Player, PlayerError, SearchLimits};
+use c4_core::IllegalMove;
+use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 use c4_referee::{SpecError, player_from_spec};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -49,7 +49,7 @@ pub struct Answer {
     /// The `revision` of the request.
     pub revision: u64,
     /// The legal move that the player chose, or why there is none.
-    pub column: Result<Column, PlayerError>,
+    pub chosen: Result<ChosenMove, PlayerError>,
 }
 
 /// One engine playing one game on its own thread. Dropping this ends the
@@ -91,10 +91,10 @@ impl EngineThread {
                     return;
                 }
                 let start = Instant::now();
-                let column = choose_move(&mut player, build, &request, &limits);
+                let chosen = choose_move(&mut player, build, &request, &limits);
                 thread::sleep(request.least_time.saturating_sub(start.elapsed()));
                 let revision = request.revision;
-                if answers.send(Answer { revision, column }).is_err() {
+                if answers.send(Answer { revision, chosen }).is_err() {
                     return;
                 }
             }
@@ -149,28 +149,28 @@ fn choose_move(
     build: impl FnOnce() -> Result<Box<dyn Player>, SpecError>,
     request: &Request,
     limits: &SearchLimits,
-) -> Result<Column, PlayerError> {
+) -> Result<ChosenMove, PlayerError> {
     let game = &request.game;
     let ready = player.take();
     let mut current = ready.unwrap_or_else(|| set_up(build))?;
     current.stop_when(Arc::clone(&request.stop));
-    let (current, column) = catch_crash(|| {
-        let column = match current.choose_move(game, limits) {
-            Ok(column) if !game.position().is_legal(column) => {
-                Err(PlayerError::Failed(IllegalMove(column).to_string()))
+    let (current, chosen) = catch_crash(|| {
+        let chosen = match current.choose_move(game, limits) {
+            Ok(chosen) if !game.position().is_legal(chosen.column) => {
+                Err(PlayerError::Failed(IllegalMove(chosen.column).to_string()))
             }
             // Wrong, since engines are only asked while the game goes on.
             Err(PlayerError::GameOver) => Err(PlayerError::Failed(
                 "it said that the game is over, but it is not".to_owned(),
             )),
-            column => column,
+            chosen => chosen,
         };
-        Ok((current, column))
+        Ok((current, chosen))
     })?;
-    if !matches!(column, Err(PlayerError::Failed(_))) {
+    if !matches!(chosen, Err(PlayerError::Failed(_))) {
         *player = Some(Ok(current));
     }
-    column
+    chosen
 }
 
 /// Runs `action`, turning a panic into a failure.
@@ -184,7 +184,7 @@ fn catch_crash<T>(action: impl FnOnce() -> Result<T, PlayerError>) -> Result<T, 
 
 #[cfg(test)]
 mod tests {
-    use c4_core::Row;
+    use c4_core::{Column, Row};
     use c4_players::GreedyPlayer;
 
     use super::*;
@@ -209,7 +209,7 @@ mod tests {
             &mut self,
             _game: &Game,
             _limits: &SearchLimits,
-        ) -> Result<Column, PlayerError> {
+        ) -> Result<ChosenMove, PlayerError> {
             panic!("a bug in the engine");
         }
     }
@@ -249,8 +249,8 @@ mod tests {
             &mut self,
             _game: &Game,
             _limits: &SearchLimits,
-        ) -> Result<Column, PlayerError> {
-            self.choice.clone()
+        ) -> Result<ChosenMove, PlayerError> {
+            self.choice.clone().map(ChosenMove::without_evaluation)
         }
     }
 
@@ -321,12 +321,12 @@ mod tests {
         thread.request_move(1, Game::from_moves(moves).unwrap(), Duration::ZERO);
         thread.stop();
         let answer = answers.blocking_recv().unwrap();
-        assert!(matches!(answer.column, Err(PlayerError::Failed(_))));
+        assert!(matches!(answer.chosen, Err(PlayerError::Failed(_))));
 
         // It is usable again.
         let moves = "121212".chars().map(|m| m.to_string().parse().unwrap());
         thread.request_move(2, Game::from_moves(moves).unwrap(), Duration::ZERO);
         let answer = answers.blocking_recv().unwrap();
-        assert_eq!(answer.column, Ok("1".parse().unwrap()));
+        assert_eq!(answer.chosen.unwrap().column, "1".parse().unwrap());
     }
 }

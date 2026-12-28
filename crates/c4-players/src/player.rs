@@ -2,11 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use c4_core::Column;
 use serde::{Deserialize, Serialize};
 use serde_with::{DurationMilliSeconds, serde_as};
 
-use crate::Game;
+use crate::{ChosenMove, Game};
 
 /// Limits on how much effort a player may spend on one move.
 ///
@@ -76,7 +75,11 @@ pub trait Player {
     /// A returned move must be legal in the current position. Takes the whole
     /// [`Game`] rather than just its position so that a player can reuse work
     /// from earlier moves.
-    fn choose_move(&mut self, game: &Game, limits: &SearchLimits) -> Result<Column, PlayerError>;
+    fn choose_move(
+        &mut self,
+        game: &Game,
+        limits: &SearchLimits,
+    ) -> Result<ChosenMove, PlayerError>;
 }
 
 #[cfg(test)]

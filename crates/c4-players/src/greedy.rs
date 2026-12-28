@@ -3,7 +3,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::IteratorRandom;
 
-use crate::{Game, Player, PlayerError, SearchLimits};
+use crate::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 
 /// Takes a win if there is one. Otherwise avoids the moves that let the
 /// opponent win at once, and among the rest plays as near the center column as
@@ -35,10 +35,14 @@ impl Player for GreedyPlayer {
         "greedy"
     }
 
-    fn choose_move(&mut self, game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
+    fn choose_move(
+        &mut self,
+        game: &Game,
+        _limits: &SearchLimits,
+    ) -> Result<ChosenMove, PlayerError> {
         let position = game.position();
         if let Some(column) = winning_move(position) {
-            return Ok(column);
+            return Ok(ChosenMove::without_evaluation(column));
         }
         let mut candidates: Vec<Column> = position
             .legal_moves()
@@ -54,6 +58,7 @@ impl Player for GreedyPlayer {
             .into_iter()
             .filter(|column| Some(from_center(column)) == nearest)
             .choose(&mut self.rng)
+            .map(ChosenMove::without_evaluation)
             .ok_or(PlayerError::GameOver)
     }
 }
@@ -74,6 +79,7 @@ mod tests {
                 GreedyPlayer::new(seed)
                     .choose_move(&game, &SearchLimits::default())
                     .expect("greedy never fails")
+                    .column
                     .to_string()
             })
             .collect();

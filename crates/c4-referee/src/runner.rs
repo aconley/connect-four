@@ -109,7 +109,8 @@ fn play_to_the_end(
         let when = format!("at move {}", game.moves().len() + 1);
         let column = players[side as usize]
             .choose_move(game, limits)
-            .map_err(|error| Forfeit::by_error(side, error, &when))?;
+            .map_err(|error| Forfeit::by_error(side, error, &when))?
+            .column;
         game.play(column).map_err(|_| Forfeit {
             loser: side,
             termination: Termination::IllegalMove,

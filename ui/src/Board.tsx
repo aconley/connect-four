@@ -45,7 +45,7 @@ export function Board({
   game: GameState;
   onPlay: ((column: Column) => void) | undefined;
 }) {
-  const lastMove = game.moves.at(-1);
+  const lastMove = game.moves.at(-1)?.column;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset cannot hold SVG shapes
     <svg

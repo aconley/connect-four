@@ -53,11 +53,11 @@ fn plays_a_whole_game_over_pipes() {
         limits: Default::default(),
     };
     while !position.is_over() {
-        let Reply::Move { column } = send(&choose(&moves)) else {
+        let Reply::Move(chosen) = send(&choose(&moves)) else {
             panic!("choose did not answer with a move");
         };
-        position.play(column).unwrap();
-        moves.push(column);
+        position.play(chosen.column).unwrap();
+        moves.push(chosen.column);
     }
     assert!(matches!(send(&choose(&moves)), Reply::Error { .. }));
 

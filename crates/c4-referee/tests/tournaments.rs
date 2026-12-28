@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use c4_core::Column;
-use c4_players::{Game, Player, PlayerError, SearchLimits};
+use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 use c4_referee::{
     GameRecord, Standing, Termination, TournamentSettings, player_from_spec, run_tournament,
 };
@@ -131,12 +131,17 @@ impl Player for FailsLate {
         "fails"
     }
 
-    fn choose_move(&mut self, game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
+    fn choose_move(
+        &mut self,
+        game: &Game,
+        _limits: &SearchLimits,
+    ) -> Result<ChosenMove, PlayerError> {
         if game.moves().len() >= 2 {
             return Err(PlayerError::Failed("out of ideas".to_owned()));
         }
         let mut legal = game.position().legal_moves();
-        legal.next().ok_or(PlayerError::GameOver)
+        let column = legal.next().ok_or(PlayerError::GameOver)?;
+        Ok(ChosenMove::without_evaluation(column))
     }
 }
 

@@ -3,6 +3,7 @@
 use std::ops::Neg;
 
 use c4_core::{Cell, Outcome, Position};
+use c4_players::ForcedResult;
 use serde::{Deserialize, Serialize};
 
 /// The result of a position if both sides play perfectly from there, as one side sees
@@ -107,6 +108,18 @@ impl Score {
         }
     }
 
+    /// How the game ends for the side to move in `position`, if this is its score there.
+    pub fn forced_result(self, position: &Position) -> ForcedResult {
+        let pieces = position.piece_count();
+        if self.is_win() {
+            ForcedResult::win(pieces, self.final_pieces())
+        } else if self.is_loss() {
+            ForcedResult::loss(pieces, self.final_pieces())
+        } else {
+            ForcedResult::Draw {}
+        }
+    }
+
     /// The next higher score.
     #[inline]
     pub(crate) const fn next_higher(self) -> Self {
@@ -143,7 +156,25 @@ impl Neg for Score {
 
 #[cfg(test)]
 mod tests {
+    use c4_test_positions::position;
+
     use super::*;
+
+    #[test]
+    fn the_winners_pieces_are_counted_from_the_position() {
+        // With 22 pieces: X wins with the next one, or O with the one after, or later.
+        let position = position("6477353636445377121212");
+        for (number, expected) in [
+            (20, ForcedResult::Win { moves: 1 }),
+            (18, ForcedResult::Win { moves: 2 }),
+            (-19, ForcedResult::Loss { moves: 1 }),
+            (-17, ForcedResult::Loss { moves: 2 }),
+            (0, ForcedResult::Draw {}),
+        ] {
+            let score = Score::try_from(number).unwrap();
+            assert_eq!(score.forced_result(&position), expected, "{number}");
+        }
+    }
 
     #[test]
     fn scores_are_ordered_from_a_quick_loss_to_a_quick_win() {

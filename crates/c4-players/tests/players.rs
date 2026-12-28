@@ -26,7 +26,8 @@ fn play_game<'a>(first: &'a mut dyn Player, second: &'a mut dyn Player) -> Game 
         };
         let column = player
             .choose_move(&game, &SearchLimits::default())
-            .expect("simple players never fail");
+            .expect("simple players never fail")
+            .column;
         game.play(column).expect("players choose legal moves");
     }
     for player in [first, second] {

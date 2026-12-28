@@ -1,9 +1,8 @@
-use c4_core::Column;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::IteratorRandom;
 
-use crate::{Game, Player, PlayerError, SearchLimits};
+use crate::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 
 /// Plays a uniformly random legal move.
 #[derive(Debug)]
@@ -25,8 +24,13 @@ impl Player for RandomPlayer {
         "random"
     }
 
-    fn choose_move(&mut self, game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
+    fn choose_move(
+        &mut self,
+        game: &Game,
+        _limits: &SearchLimits,
+    ) -> Result<ChosenMove, PlayerError> {
         let legal = game.position().legal_moves();
-        legal.choose(&mut self.rng).ok_or(PlayerError::GameOver)
+        let column = legal.choose(&mut self.rng).ok_or(PlayerError::GameOver)?;
+        Ok(ChosenMove::without_evaluation(column))
     }
 }

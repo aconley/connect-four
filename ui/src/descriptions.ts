@@ -25,10 +25,10 @@ export function describeStatus(game: GameState): string {
   }
 }
 
-/** What the numbers on the board mean. */
+/** What the values on the board mean. */
 export function describeAnalysis(game: GameState): string {
   const meaning =
-    "+4: the side to move wins with its 4th piece from now. −7: it loses to the opponent's 7th. 0: draw.";
+    "W4: the side to move wins with its 4th piece from now. L7: it loses to the opponent's 7th. D: draw. The best moves have a ring.";
   return isComputing(game) ? `${meaning} Early moves can take some seconds.` : meaning;
 }
 

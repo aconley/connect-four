@@ -10,7 +10,8 @@
   --panel: light-dark(#1d5fbf, #2a5da8);
   --first: light-dark(#d32f2f, #f0524d);
   --second: light-dark(#f2b807, #ffd23f);
-  --best-move: light-dark(#1d7a3a, #7fd694);
+  --win: light-dark(#1d7a3a, #7fd694);
+  --loss: light-dark(#b3261e, #ff9a92);
 }
 
 body {
@@ -140,13 +141,33 @@ button:hover:enabled {
 }
 
 /* In the empty cell where a piece would land. */
-.column .value {
-  font-size: 32px;
+.value {
+  color: var(--text);
 }
 
-.column .value.best {
-  fill: var(--best-move);
-  font-weight: bold;
+.value.win {
+  color: var(--win);
+}
+
+.value.loss {
+  color: var(--loss);
+}
+
+.value.draw {
+  color: var(--muted);
+}
+
+.column .value text {
+  fill: currentColor;
+  font-size: 27px;
+  font-weight: 600;
+}
+
+/* A ring around the value of a best move. */
+.best {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 4;
 }
 
 /* The checkbox stays beside its label. */
@@ -183,11 +204,16 @@ button:hover:enabled {
 
 .landing {
   visibility: hidden;
-  opacity: 0.45;
+  opacity: 0.35;
 }
 
 .column:focus-visible .landing {
   visibility: visible;
+}
+
+/* Readable on the color of the piece that shows behind it. */
+.column.playable:focus-visible .value {
+  color: var(--text);
 }
 
 /* Not on a touch screen, where a column would stay lit after a tap. */
@@ -198,6 +224,10 @@ button:hover:enabled {
 
   .column:hover .landing {
     visibility: visible;
+  }
+
+  .column.playable:hover .value {
+    color: var(--text);
   }
 }
 

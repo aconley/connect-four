@@ -366,7 +366,7 @@ function checkbox(): HTMLInputElement {
 /** The values drawn on the board, the best ones marked with `*`. */
 function drawnValues(): string[] {
   return [...document.querySelectorAll(".value")].map(
-    (value) => value.textContent + (value.classList.contains("best") ? "*" : ""),
+    (value) => value.textContent + (value.querySelector(".best") ? "*" : ""),
   );
 }
 
@@ -383,14 +383,41 @@ test("the checkbox asks the server and shows what it says", async () => {
 
 test("the values are shown, with the best ones marked", () => {
   renderGame(state({ analysis: { kind: "on", values: VALUES } }));
-  expect(drawnValues()).toEqual(["0", "−7", "+9", "+4*", "+4*", "0", "−2"]);
+  expect(drawnValues()).toEqual(["D", "L7", "W9", "W4*", "W4*", "D", "L2"]);
   expect(
-    screen.getByRole("button", { name: /^Play column 4: .*, worth \+4, best$/ }),
+    screen.getByRole("button", { name: /^Play column 4: .*, win in 4 \(best\)$/ }),
   ).toBeDefined();
   expect(
-    screen.getByRole("button", { name: "Play column 2: empty, worth −7" }),
+    screen.getByRole("button", { name: "Play column 2: empty, loss in 7" }),
   ).toBeDefined();
   expect(screen.getByText(/the side to move wins/).textContent).not.toContain("seconds");
+});
+
+test("wins, losses and draws have colors of their own", () => {
+  renderGame(state({ analysis: { kind: "on", values: VALUES } }));
+  const drawnWith = (result: string) =>
+    [...document.querySelectorAll(`.value.${result}`)].map((value) => value.textContent);
+  expect(drawnWith("win")).toEqual(["W9", "W4", "W4"]);
+  expect(drawnWith("loss")).toEqual(["L7", "L2"]);
+  expect(drawnWith("draw")).toEqual(["D", "D"]);
+});
+
+test("resting the mouse on a column shows its value in words", () => {
+  renderGame(state({ analysis: { kind: "on", values: VALUES } }));
+  const titles = [...document.querySelectorAll(".column title")];
+  expect(titles.map((title) => title.textContent).slice(1, 4)).toEqual([
+    "loss in 7",
+    "win in 9",
+    "win in 4 (best)",
+  ]);
+});
+
+test("a draw is best when every other move loses", () => {
+  const values: MoveValue[] = VALUES.map(({ column }) =>
+    column === "3" ? { column, result: "draw" } : { column, result: "loss", moves: 5 },
+  );
+  renderGame(state({ analysis: { kind: "on", values } }));
+  expect(drawnValues()).toEqual(["L5", "L5", "D*", "L5", "L5", "L5", "L5"]);
 });
 
 test("a later loss is better than a sooner one", () => {
@@ -400,12 +427,12 @@ test("a later loss is better than a sooner one", () => {
     moves: column === "3" ? 6 : 1,
   }));
   renderGame(state({ analysis: { kind: "on", values } }));
-  expect(drawnValues()).toEqual(["−1", "−1", "−6*", "−1", "−1", "−1", "−1"]);
+  expect(drawnValues()).toEqual(["L1", "L1", "L6*", "L1", "L1", "L1", "L1"]);
 });
 
 test("a value that is still being computed is shown as such", () => {
   renderGame(state({ analysis: { kind: "on", values: VALUES.slice(0, 2) } }));
-  expect(drawnValues()).toEqual(["0", "−7", "…", "…", "…", "…", "…"]);
+  expect(drawnValues()).toEqual(["D", "L7", "…", "…", "…", "…", "…"]);
   expect(screen.getByText(/the side to move wins/).textContent).toContain("seconds");
 });
 

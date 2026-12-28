@@ -127,9 +127,9 @@ function BoardColumn({
   const contents = [names.join(", ") || "empty"];
   if (isLastMove) contents.push("last move");
   if (value?.kind === "computing") contents.push("worth not yet known");
-  if (value?.kind === "known") {
-    contents.push(`worth ${value.text}${value.isBest ? ", best" : ""}`);
-  }
+  const worth =
+    value?.kind === "known" ? value.words + (value.isBest ? " (best)" : "") : null;
+  if (worth) contents.push(worth);
   const label = `${onPlay ? "Play column" : "Column"} ${column}: ${contents.join(", ")}`;
   return (
     // The same element whether or not it is a button, so that the keyboard
@@ -153,6 +153,8 @@ function BoardColumn({
         if (!event.repeat) onPlay();
       }}
     >
+      {/* Shown when the mouse rests on the column. */}
+      {worth && <title>{worth}</title>}
       {/* Set in from the edges, so that the focus ring is not cut off. */}
       <rect
         className="hit"
@@ -171,14 +173,15 @@ function BoardColumn({
         />
       )}
       {value && (
-        <text
-          className={value.kind === "known" && value.isBest ? "value best" : "value"}
-          x={CELL / 2}
-          y={middleOf(pieces.length)}
-          dy="0.35em"
+        <g
+          className={value.kind === "known" ? `value ${value.result}` : "value"}
+          transform={`translate(${CELL / 2} ${middleOf(pieces.length)})`}
         >
-          {value.kind === "known" ? value.text : "…"}
-        </text>
+          {value.kind === "known" && value.isBest && (
+            <circle className="best" r={HOLE - 4} />
+          )}
+          <text dy="0.35em">{value.kind === "known" ? value.short : "…"}</text>
+        </g>
       )}
       {winningRows.map((row) => (
         <circle

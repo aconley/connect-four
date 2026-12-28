@@ -7,8 +7,15 @@ const ROWS = 6;
 /** What is shown about the move into a column. */
 export type ShownValue =
   | { kind: "computing" }
-  /** Such as `+4`, `0` or `−7`. */
-  | { kind: "known"; text: string; isBest: boolean };
+  | {
+      kind: "known";
+      result: MoveValue["result"];
+      /** `W4` for a win in 4, `L7` for a loss in 7, or `D` for a draw. */
+      short: string;
+      /** The same in words, such as `win in 4`. */
+      words: string;
+      isBest: boolean;
+    };
 
 /**
  * What to show in a column, numbered from 1, or null if there is nothing: analysis is
@@ -21,7 +28,8 @@ export function shownValue(game: GameState, column: string): ShownValue | null {
   if (!value) return { kind: "computing" };
   return {
     kind: "known",
-    text: format(value),
+    result: value.result,
+    ...describe(value),
     // Which is best is only known once all of them are.
     isBest: !isComputing(game) && rank(value) === Math.max(...values.map(rank)),
   };
@@ -53,13 +61,13 @@ function rank(value: MoveValue): number {
   }
 }
 
-function format(value: MoveValue): string {
+function describe(value: MoveValue): { short: string; words: string } {
   switch (value.result) {
     case "win":
-      return `+${value.moves}`;
+      return { short: `W${value.moves}`, words: `win in ${value.moves}` };
     case "draw":
-      return "0";
+      return { short: "D", words: "draw" };
     case "loss":
-      return `−${value.moves}`;
+      return { short: `L${value.moves}`, words: `loss in ${value.moves}` };
   }
 }

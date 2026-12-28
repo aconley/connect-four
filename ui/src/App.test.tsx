@@ -57,7 +57,7 @@ function state(changes: Partial<GameState> = {}): GameState {
     legal: ["1", "2", "3", "4", "5", "6", "7"],
     can_undo: true,
     status: { kind: "human_turn" },
-    analysis: null,
+    analysis: { kind: "off" },
     ...changes,
   };
 }
@@ -346,8 +346,8 @@ test("after losing the server, reconnecting starts a new game", async () => {
   expect(lastSocket().sent).toHaveLength(1);
 });
 
-/** An analysis of `state()` with a value for every column. */
-const ANALYSIS: MoveValue[] = [
+/** A value for every column of `state()`. */
+const VALUES: MoveValue[] = [
   { column: "1", result: "draw" },
   { column: "2", result: "loss", moves: 7 },
   { column: "3", result: "win", moves: 9 },
@@ -375,14 +375,14 @@ test("the checkbox asks the server and shows what it says", async () => {
   expect(checkbox().checked).toBe(false);
   await userEvent.click(checkbox());
   expect(socket.sent.at(-1)).toEqual({ type: "analyze", on: true });
-  socket.receive(state({ analysis: [] }));
+  socket.receive(state({ analysis: { kind: "on", values: [] } }));
   expect(checkbox().checked).toBe(true);
   await userEvent.click(checkbox());
   expect(socket.sent.at(-1)).toEqual({ type: "analyze", on: false });
 });
 
 test("the values are shown, with the best ones marked", () => {
-  renderGame(state({ analysis: ANALYSIS }));
+  renderGame(state({ analysis: { kind: "on", values: VALUES } }));
   expect(drawnValues()).toEqual(["0", "−7", "+9", "+4*", "+4*", "0", "−2"]);
   expect(
     screen.getByRole("button", { name: /^Play column 4: .*, worth \+4, best$/ }),
@@ -394,27 +394,33 @@ test("the values are shown, with the best ones marked", () => {
 });
 
 test("a later loss is better than a sooner one", () => {
-  const analysis: MoveValue[] = ANALYSIS.map(({ column }) => ({
+  const values: MoveValue[] = VALUES.map(({ column }) => ({
     column,
     result: "loss",
     moves: column === "3" ? 6 : 1,
   }));
-  renderGame(state({ analysis }));
+  renderGame(state({ analysis: { kind: "on", values } }));
   expect(drawnValues()).toEqual(["−1", "−1", "−6*", "−1", "−1", "−1", "−1"]);
 });
 
 test("a value that is still being computed is shown as such", () => {
-  renderGame(state({ analysis: ANALYSIS.slice(0, 2) }));
+  renderGame(state({ analysis: { kind: "on", values: VALUES.slice(0, 2) } }));
   expect(drawnValues()).toEqual(["0", "−7", "…", "…", "…", "…", "…"]);
   expect(screen.getByText(/the side to move wins/).textContent).toContain("seconds");
 });
 
 test("a full column and a finished game have no values", () => {
   const full: Side[] = ["first", "second", "first", "second", "first", "second"];
-  const socket = renderGame(state({ board: board(full), analysis: [] }));
+  const socket = renderGame(
+    state({ board: board(full), analysis: { kind: "on", values: [] } }),
+  );
   expect(drawnValues()).toHaveLength(6);
   socket.receive(
-    state({ analysis: [], status: { kind: "finished", winner: null }, legal: [] }),
+    state({
+      analysis: { kind: "on", values: [] },
+      status: { kind: "finished", winner: null },
+      legal: [],
+    }),
   );
   expect(drawnValues()).toEqual([]);
   expect(screen.queryByText(/the side to move wins/)).toBeNull();

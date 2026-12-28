@@ -13,7 +13,7 @@ mod openings;
 mod perfect_player;
 mod score;
 mod solver;
-mod table;
+mod transposition_table;
 
 pub use graded_positions::{GradedPosition, grade_random_positions, graded_positions};
 pub use openings::{OpeningsError, OpeningsProgress, generate_openings};

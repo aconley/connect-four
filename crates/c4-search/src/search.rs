@@ -48,8 +48,9 @@
 //! The caller searches one ply ahead, then two, and so on, until its time is up.
 //! That costs little, since each step takes several times as long as the one
 //! before, and it always leaves a move from the last finished step. It even saves
-//! time: the [`table`](crate::table) keeps the best move found for each position,
-//! and trying that one first in the next step leads to earlier cutoffs.
+//! time: the [transposition table](crate::transposition_table) keeps the best move found
+//! for each position, and trying that one first in the next step leads to earlier
+//! cutoffs.
 //!
 //! The table also saves work within a step, because many orders of moves lead to
 //! the same position. Mirror images share one entry.
@@ -60,7 +61,7 @@ use arrayvec::ArrayVec;
 use c4_core::{Bitboard, Cell, Column, Outcome, Position, ThreatCheck};
 
 use crate::heuristic::Heuristic;
-use crate::table::{Bound, Entry, Table};
+use crate::transposition_table::{Bound, Entry, TranspositionTable};
 use crate::value::Value;
 
 /// The best move that a [`Searcher`] found.
@@ -79,7 +80,7 @@ pub(crate) struct OutOfTime;
 /// that a later search of the same game is faster.
 pub(crate) struct Searcher<H> {
     heuristic: H,
-    table: Table,
+    table: TranspositionTable,
     /// How many positions all searches so far have tried moves in.
     nodes: u64,
     /// When the search in progress has to stop.
@@ -96,7 +97,7 @@ impl<H: Heuristic> Searcher<H> {
     pub(crate) fn new(heuristic: H, log2_table_len: u32) -> Self {
         Self {
             heuristic,
-            table: Table::new(log2_table_len),
+            table: TranspositionTable::new(log2_table_len),
             nodes: 0,
             deadline: None,
         }
@@ -165,7 +166,7 @@ impl<H: Heuristic> Searcher<H> {
         let moves = match position.check_threats() {
             ThreatCheck::WinsNow => return Ok(Value::win(pieces + 1)),
             ThreatCheck::LosesNext => return Ok(-Value::win(pieces + 2)),
-            ThreatCheck::Moves(moves) => moves,
+            ThreatCheck::SafeMoves(moves) => moves,
         };
         if depth == 0 {
             return Ok(self.heuristic.estimate(position));
@@ -314,7 +315,7 @@ mod tests {
             return match position.check_threats() {
                 ThreatCheck::WinsNow => Value::win(pieces + 1),
                 ThreatCheck::LosesNext => -Value::win(pieces + 2),
-                ThreatCheck::Moves(_) => heuristic.estimate(position),
+                ThreatCheck::SafeMoves(_) => heuristic.estimate(position),
             };
         }
         let values = position

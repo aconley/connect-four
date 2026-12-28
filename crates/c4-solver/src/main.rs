@@ -29,7 +29,7 @@ enum Command {
     /// Positions already in the file are not searched again, so this can be stopped and
     /// run again. It takes long.
     Openings {
-        /// The file, crates/c4-solver/openings.json for the one that is built in.
+        /// The file, crates/c4-solver/openings.bin for the one that is built in.
         file: PathBuf,
         /// Cover the positions with up to this many pieces.
         #[arg(
@@ -42,7 +42,8 @@ enum Command {
     },
     /// Show what each move is worth in a position
     Query {
-        /// The moves to the position, one digit from 1 to 7 each, such as 4453.
+        /// The columns of the moves that lead to the position, such as 4453 for column 4
+        /// twice, then 5, then 3.
         moves: String,
     },
     /// Write random positions with the score of every move
@@ -85,6 +86,8 @@ fn main() -> ExitCode {
     }
 }
 
+/// Runs `openings`: adds the scores of the positions with up to `pieces` pieces to
+/// `file`, and shows on standard error how far it is.
 fn openings(file: &Path, pieces: usize) -> anyhow::Result<()> {
     let start = Instant::now();
     generate_openings(file, pieces, |progress| {
@@ -99,6 +102,8 @@ fn openings(file: &Path, pieces: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Runs `query`: prints the score of each legal move in the position after `moves`, the
+/// best move first.
 fn query(moves: &str) -> anyhow::Result<()> {
     let position = parse_position(moves)?;
     let scores = Solver::shared().scores_by_column(&position);
@@ -113,11 +118,13 @@ fn query(moves: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The position after `moves`, one digit each, in which the game is not over.
+/// The position after `moves`, which are columns written one after the other: `4453` is
+/// column 4 twice, then 5, then 3. It is an error if a move is illegal or the game is
+/// over.
 fn parse_position(moves: &str) -> anyhow::Result<Position> {
     let mut game = Game::new();
-    for digit in moves.chars() {
-        let column = digit.to_string().parse()?;
+    for name in moves.chars() {
+        let column: Column = name.to_string().parse()?;
         game.play(column)?;
     }
     ensure!(!game.is_over(), "the game is over after {moves}");
@@ -141,6 +148,8 @@ fn describe(score: Score) -> String {
     format!("{result} with the {pieces}{suffix} piece")
 }
 
+/// Runs `graded-positions`: writes `per_count` random positions for each number of
+/// pieces to `output`, with the score of every move. `seed` decides which positions.
 fn graded_positions(output: &Path, per_count: usize, seed: u64) -> anyhow::Result<()> {
     let cannot_write = || format!("cannot write {}", output.display());
     let solver = Solver::shared();

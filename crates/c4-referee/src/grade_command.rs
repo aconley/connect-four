@@ -13,7 +13,9 @@ use c4_referee::player_from_spec;
 use c4_solver::{GradedPosition, Score, graded_positions};
 use clap::Args;
 
-use crate::cli::{DEFAULT_TIMEOUT_SECS, GameOptions, QUICK_MOVE_TIME, describe_spec, print_table};
+use crate::cli::{
+    DEFAULT_MOVE_TIME, DEFAULT_TIMEOUT_SECS, GameOptions, describe_spec, print_table,
+};
 
 /// The options of `grade`.
 #[derive(Args)]
@@ -38,7 +40,9 @@ pub struct GradeArgs {
     seed: u64,
 }
 
-/// Runs the command. The players run at the same time, as many as there are cores.
+/// Grades the players: asks each for its move in every graded position, and prints a
+/// table of how often they made no mistake, the best player first. The players run at
+/// the same time, as many as there are cores.
 pub fn run(args: GradeArgs) -> anyhow::Result<ExitCode> {
     let positions = graded_positions()
         .into_iter()
@@ -48,13 +52,13 @@ pub fn run(args: GradeArgs) -> anyhow::Result<ExitCode> {
             Ok((game, graded))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let limits = args.game.limits(QUICK_MOVE_TIME);
+    let limits = args.game.limits(DEFAULT_MOVE_TIME);
     let timeout = Duration::from_secs(args.timeout_secs);
     let players: Vec<(&String, u64)> = args
         .players
         .iter()
-        .zip(0..)
-        .map(|(spec, index)| (spec, args.seed.wrapping_add(index)))
+        .enumerate()
+        .map(|(index, spec)| (spec, args.seed.wrapping_add(index as u64)))
         .collect();
 
     let cores = thread::available_parallelism().map_or(1, usize::from);

@@ -1,9 +1,19 @@
 //! The openings: the scores of the positions of the first moves, which take the longest
 //! to solve.
 //!
-//! They are in the file `openings.json`, which is built into the programs. It is a JSON
-//! map from the [`key`](Position::key) of a [canonical](Position::canonical)
-//! position to its [`Score`]. Any part of the openings is a valid file.
+//! They are in the file `openings.bin`, which is built into the programs.
+//!
+//! # The file
+//!
+//! It has 8 bytes for each position, and nothing else: a 64-bit number, lowest byte
+//! first.
+//!
+//! | Bits | Content |
+//! | --- | --- |
+//! | 0 to 48 | the [`key`](Position::key) of the [canonical](Position::canonical) position |
+//! | 49 to 63 | the [`Score`], as [`Score::to_index`] |
+//!
+//! They are in the order of the keys. Any part of the openings is a valid file.
 //!
 //! # Making it
 //!
@@ -24,6 +34,7 @@ use std::time::{Duration, Instant};
 use c4_core::Position;
 
 use crate::solver::for_each_on_all_cores;
+use crate::transposition_table::{KEY_BITS, KEY_MASK};
 use crate::{Score, Solver};
 
 /// The scores by the key of the canonical position.
@@ -31,8 +42,31 @@ pub(crate) type Openings = BTreeMap<u64, Score>;
 
 /// The openings that are part of the program.
 pub(crate) fn built_in() -> Openings {
-    let json = include_str!("../openings.json");
-    serde_json::from_str(json).expect("the tests read the file")
+    decode(include_bytes!("../openings.bin")).expect("the tests read the file")
+}
+
+/// The content of a file with `openings`.
+fn encode(openings: &Openings) -> Vec<u8> {
+    openings
+        .iter()
+        .flat_map(|(key, score)| (key | score.to_index() << KEY_BITS).to_le_bytes())
+        .collect()
+}
+
+/// The openings in the content of a file, or `None` if it holds something else.
+fn decode(bytes: &[u8]) -> Option<Openings> {
+    let (entries, rest) = bytes.as_chunks();
+    if !rest.is_empty() {
+        return None;
+    }
+    entries
+        .iter()
+        .map(|&entry| {
+            let bits = u64::from_le_bytes(entry);
+            let index = bits >> KEY_BITS;
+            (index < Score::INDEX_COUNT).then(|| (bits & KEY_MASK, Score::from_index(index)))
+        })
+        .collect()
 }
 
 /// Why the openings file could not be used.
@@ -47,12 +81,10 @@ pub enum OpeningsError {
         error: io::Error,
     },
     /// The file does not hold openings.
-    #[error("bad openings file {}: {error}", path.display())]
-    Parse {
+    #[error("{} is not an openings file", path.display())]
+    Malformed {
         /// The file.
         path: PathBuf,
-        /// What is wrong with it.
-        error: serde_json::Error,
     },
     /// The file cannot be written.
     #[error("cannot write the openings file {}: {error}", path.display())]
@@ -142,36 +174,35 @@ struct Work<R> {
     report: R,
     /// When the file was last written.
     saved_at: Instant,
-    /// Whether that worked.
+    /// The error if the file could not be written.
     result: Result<(), OpeningsError>,
 }
 
-/// Writing the file takes far less, also when it is large.
+/// How long [`generate_openings`] waits after saving the file before it saves it again.
+/// Stopping it loses at most the results of this time. Saving after every result would
+/// slow the threads down, because they wait for each other to save.
 const TIME_BETWEEN_SAVES: Duration = Duration::from_secs(5);
 
 /// The openings in the file at `path`, none if there is no file.
 fn read(path: &Path) -> Result<Openings, OpeningsError> {
-    let json = match fs::read(path) {
-        Ok(json) => json,
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Openings::new()),
         Err(error) => {
             let path = path.to_owned();
             return Err(OpeningsError::Read { path, error });
         }
     };
-    serde_json::from_slice(&json).map_err(|error| OpeningsError::Parse {
+    decode(&bytes).ok_or_else(|| OpeningsError::Malformed {
         path: path.to_owned(),
-        error,
     })
 }
 
 /// Replaces the file at `path`. It is written beside it first, so that stopping the
 /// program never leaves half a file.
 fn write(path: &Path, openings: &Openings) -> Result<(), OpeningsError> {
-    let beside = path.with_extension("json.tmp");
-    // One line for each position, for the version control.
-    let json = serde_json::to_vec_pretty(openings).expect("a map of numbers always serializes");
-    fs::write(&beside, json)
+    let beside = path.with_extension("bin.tmp");
+    fs::write(&beside, encode(openings))
         .and_then(|()| fs::rename(&beside, path))
         .map_err(|error| OpeningsError::Write {
             path: path.to_owned(),
@@ -245,10 +276,20 @@ mod tests {
     }
 
     #[test]
+    fn the_file_has_the_key_and_the_score_of_each_position() {
+        let openings = Openings::from([(5, Score::win(7)), (3, Score::DRAW)]);
+        // Draws are in the middle of the 73 scores, and the soonest win is the last one.
+        let numbers: [u64; 2] = [3 | 36 << 49, 5 | 72 << 49];
+        let bytes = numbers.map(u64::to_le_bytes).concat();
+        assert_eq!(encode(&openings), bytes);
+        assert_eq!(decode(&bytes), Some(openings));
+    }
+
+    #[test]
     fn without_a_file_there_are_no_openings() {
         let directory = tempdir().unwrap();
         assert!(
-            read(&directory.path().join("openings.json"))
+            read(&directory.path().join("openings.bin"))
                 .unwrap()
                 .is_empty()
         );
@@ -257,12 +298,16 @@ mod tests {
     #[test]
     fn a_bad_file_is_an_error_that_names_it() {
         let directory = tempdir().unwrap();
-        let path = directory.path().join("openings.json");
-        for json in ["", "[]", r#"{"four":1}"#, r#"{"0":37}"#, r#"{"0":1"#] {
-            fs::write(&path, json).unwrap();
-            let error = read(&path).expect_err(json);
-            assert!(matches!(error, OpeningsError::Parse { .. }), "{error:?}");
-            assert!(error.to_string().contains("openings.json"), "{error}");
+        let path = directory.path().join("openings.bin");
+        let score_beyond_the_best = Score::INDEX_COUNT << KEY_BITS;
+        for bytes in [&b"half"[..], &score_beyond_the_best.to_le_bytes()] {
+            fs::write(&path, bytes).unwrap();
+            let error = read(&path).unwrap_err();
+            assert!(
+                matches!(error, OpeningsError::Malformed { .. }),
+                "{error:?}"
+            );
+            assert!(error.to_string().contains("openings.bin"), "{error}");
         }
     }
 
@@ -277,7 +322,7 @@ mod tests {
     #[test]
     fn earlier_scores_follow_from_the_latest_and_nothing_known_is_searched() {
         let directory = tempdir().unwrap();
-        let path = directory.path().join("openings.json");
+        let path = directory.path().join("openings.bin");
         let mut openings = made_up(1);
         write(&path, &openings).unwrap();
         let mut reports = Vec::new();
@@ -303,7 +348,7 @@ mod tests {
         let mut openings = made_up(4);
         openings.remove(&missing.key()).unwrap();
         let directory = tempdir().unwrap();
-        let path = directory.path().join("openings.json");
+        let path = directory.path().join("openings.bin");
         write(&path, &openings).unwrap();
         let mut reports = Vec::new();
         generate_openings(&path, 4, |progress| reports.push(progress.solved)).unwrap();
@@ -319,7 +364,7 @@ mod tests {
     #[test]
     fn a_place_that_cannot_be_written_is_an_error_before_the_search() {
         let directory = tempdir().unwrap();
-        let path = directory.path().join("missing/openings.json");
+        let path = directory.path().join("missing/openings.bin");
         let result = generate_openings(&path, 4, |_| panic!("the search has begun"));
         assert!(
             matches!(result, Err(OpeningsError::Write { .. })),

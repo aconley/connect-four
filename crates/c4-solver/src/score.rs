@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 /// not by the moves that are left. So a score stays the same from move to move for as
 /// long as both sides play perfectly, except for its sign.
 ///
-/// In JSON and other data it is a whole number: 0 for a draw, positive for a win and
-/// negative for a loss. Its size is 43 minus the pieces on the board at the end.
+/// It is a whole number: 0 for a draw, positive for a win and negative for a loss. Its
+/// size is 43 minus the pieces on the board at the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "i8", into = "i8")]
 pub struct Score(i8);

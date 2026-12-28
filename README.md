@@ -47,10 +47,10 @@ cargo run --release -p c4-solver -- query 4453
 
 It prints what each legal move is worth, best first.
 
-The first moves of a game take the longest to solve, minutes for the empty board. So the results for all positions with up to 6 pieces are part of the programs, in `crates/c4-solver/openings.json`. This made them, and with more `--pieces` it extends them:
+The first moves of a game take the longest to solve, minutes for the empty board. So the results for all positions with up to 6 pieces are part of the programs, in `crates/c4-solver/openings.bin`. This made them, and with more `--pieces` it extends them:
 
 ```sh
-cargo run --release -p c4-solver -- openings crates/c4-solver/openings.json
+cargo run --release -p c4-solver -- openings crates/c4-solver/openings.bin
 ```
 
 It takes over an hour, but it can be stopped and run again, and goes on where it was.

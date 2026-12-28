@@ -66,9 +66,10 @@ pub enum ThreatCheck {
     WinsNow,
     /// Whatever the side to move does, the opponent completes four with its next piece.
     LosesNext,
-    /// The cells where a piece can land without letting the opponent win at once. There
-    /// is at least one.
-    Moves(Bitboard),
+    /// Neither. These are the cells where a piece can land without letting the opponent
+    /// win with the very next one; further ahead they may still lose. There is at least
+    /// one.
+    SafeMoves(Bitboard),
 }
 
 impl Position {
@@ -149,7 +150,7 @@ impl Position {
         if to_block.count() > 1 || moves.is_empty() {
             ThreatCheck::LosesNext
         } else {
-            ThreatCheck::Moves(moves)
+            ThreatCheck::SafeMoves(moves)
         }
     }
 
@@ -460,7 +461,7 @@ mod tests {
     /// The columns that `check_threats` leaves after `moves`, which must not be decided.
     fn unrefuted(moves: &str) -> String {
         match position(moves).check_threats() {
-            ThreatCheck::Moves(cells) => cells.columns().map(|c| c.to_string()).collect(),
+            ThreatCheck::SafeMoves(cells) => cells.columns().map(|c| c.to_string()).collect(),
             decided => panic!("{decided:?}"),
         }
     }
@@ -579,7 +580,7 @@ mod tests {
             match position.check_threats() {
                 ThreatCheck::WinsNow => prop_assert!(wins(&position)),
                 ThreatCheck::LosesNext => prop_assert!(!wins(&position) && safe.is_empty()),
-                ThreatCheck::Moves(cells) => {
+                ThreatCheck::SafeMoves(cells) => {
                     prop_assert!(!wins(&position));
                     prop_assert_eq!(cells.columns().collect::<Vec<_>>(), safe);
                 }

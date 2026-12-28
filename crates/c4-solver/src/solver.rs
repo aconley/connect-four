@@ -16,7 +16,7 @@
 //! For example, the first search may find a win with the 31st piece. A second one, which
 //! only looks for sooner wins, finds one with the 25th, and a third one finds nothing
 //! sooner. So the score is a win with the 25th piece. What a search learns stays in the
-//! [table](crate::table), so the later ones do not start from nothing.
+//! [table](crate::transposition_table), so the later ones do not start from nothing.
 //!
 //! # Limits known in advance
 //!
@@ -44,7 +44,7 @@ use c4_core::{Bitboard, Cell, Column, Position, ThreatCheck};
 
 use crate::Score;
 use crate::openings::{self, Openings};
-use crate::table::{Bound, Entry, Table};
+use crate::transposition_table::{Bound, Entry, TranspositionTable};
 
 /// Finds the exact scores of positions.
 ///
@@ -56,7 +56,7 @@ use crate::table::{Bound, Entry, Table};
 /// position takes a few hundredths of a second, and with 7 or 8 usually a second or two.
 /// With fewer, the score is known in advance.
 pub struct Solver {
-    table: Table,
+    table: TranspositionTable,
     /// Scores known in advance, by the key of the canonical position.
     openings: Openings,
 }
@@ -78,7 +78,7 @@ impl Solver {
     /// position, and nothing else yet.
     pub(crate) fn new(openings: Openings) -> Self {
         Self {
-            table: Table::new(LOG2_TABLE_LEN),
+            table: TranspositionTable::new(LOG2_TABLE_LEN),
             openings,
         }
     }
@@ -202,7 +202,7 @@ pub(crate) fn for_each_on_all_cores<T: Sync>(items: &[T], work: impl Fn(&T) + Sy
 
 /// A search in progress, on one thread.
 struct Search<'a> {
-    table: &'a Table,
+    table: &'a TranspositionTable,
     /// Whether to stop.
     cancel: &'a AtomicBool,
     /// How many positions it has tried moves in.
@@ -228,7 +228,7 @@ impl Search<'_> {
         let moves = match position.check_threats() {
             ThreatCheck::WinsNow => return Ok(Score::win(pieces + 1)),
             ThreatCheck::LosesNext => return Ok(-Score::win(pieces + 2)),
-            ThreatCheck::Moves(moves) => moves,
+            ThreatCheck::SafeMoves(moves) => moves,
         };
         // The best and the worst that are left. See the module documentation.
         let highest = Score::win_or_draw(pieces + 3);
@@ -323,7 +323,7 @@ mod tests {
     /// A solver with a small table, which is quick to create.
     fn small_solver() -> Solver {
         Solver {
-            table: Table::new(16),
+            table: TranspositionTable::new(16),
             openings: Openings::new(),
         }
     }

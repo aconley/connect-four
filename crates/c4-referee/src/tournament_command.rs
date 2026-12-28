@@ -16,7 +16,9 @@ use c4_referee::{
 use clap::Args;
 use clap::builder::RangedU64ValueParser;
 
-use crate::cli::{DEFAULT_TIMEOUT_SECS, GameOptions, QUICK_MOVE_TIME, describe_spec, print_table};
+use crate::cli::{
+    DEFAULT_MOVE_TIME, DEFAULT_TIMEOUT_SECS, GameOptions, describe_spec, print_table,
+};
 
 /// The options of `tournament`.
 #[derive(Args)]
@@ -70,8 +72,8 @@ pub struct TournamentArgs {
 pub fn run(args: TournamentArgs) -> anyhow::Result<ExitCode> {
     let timeout = Duration::from_secs(args.timeout_secs);
     let mut players = Vec::new();
-    for (spec, index) in args.players.iter().zip(0..) {
-        let seed = args.seed.wrapping_add(index);
+    for (index, spec) in args.players.iter().enumerate() {
+        let seed = args.seed.wrapping_add(index as u64);
         players.push(player_from_spec(spec, seed, timeout)?);
     }
     // The table and the log tell players apart by name.
@@ -87,7 +89,7 @@ pub fn run(args: TournamentArgs) -> anyhow::Result<ExitCode> {
         games_per_pairing: args.games,
         opening_moves: args.opening_moves,
         seed: args.seed,
-        limits: args.game.limits(QUICK_MOVE_TIME),
+        limits: args.game.limits(DEFAULT_MOVE_TIME),
     };
     let mut standings = run_tournament(&mut players, &settings, |record| log.add(record));
     standings.sort_by(|a, b| b.elo.total_cmp(&a.elo));
@@ -197,12 +199,12 @@ mod tests {
         let Command::Tournament(args) = cli.command else {
             panic!("not parsed as `tournament`");
         };
-        args.game.limits(QUICK_MOVE_TIME).move_time
+        args.game.limits(DEFAULT_MOVE_TIME).move_time
     }
 
     #[test]
     fn moves_have_a_time_limit_unless_there_is_a_depth_limit() {
-        assert_eq!(move_time(&[]), Some(QUICK_MOVE_TIME));
+        assert_eq!(move_time(&[]), Some(DEFAULT_MOVE_TIME));
         assert_eq!(move_time(&["--depth", "3"]), None);
         assert_eq!(
             move_time(&["--movetime", "5"]),

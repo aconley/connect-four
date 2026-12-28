@@ -51,12 +51,14 @@ export interface GameState {
   legal: Column[];
   can_undo: boolean;
   status: Status;
-  /**
-   * What the moves of the side to move are worth under perfect play, as far as known;
-   * `null` while analysis is off.
-   */
-  analysis: MoveValue[] | null;
+  analysis: Analysis;
 }
+
+/**
+ * What the moves of the side to move are worth under perfect play. `values` has only
+ * the moves whose worth is known yet; it stays empty in a finished game.
+ */
+export type Analysis = { kind: "off" } | { kind: "on"; values: MoveValue[] };
 
 /**
  * What a move is worth to the side that makes it. `moves` is how many more pieces the

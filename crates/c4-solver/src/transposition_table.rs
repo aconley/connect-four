@@ -1,4 +1,7 @@
 //! What the solver remembers about positions, shared by all threads.
+//!
+//! Many orders of moves lead to the same position, which is called a transposition. With
+//! this table, it is searched only once.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -46,20 +49,21 @@ pub(crate) struct Entry {
 /// | 57 to 62 | how much work it took: the number of binary digits of the node count |
 ///
 /// An empty slot is 0. No entry is, since no key is.
-pub(crate) struct Table {
+pub(crate) struct TranspositionTable {
     /// Its length is a power of two.
     slots: Vec<AtomicU64>,
 }
 
-const KEY_BITS: u32 = 49;
-const KEY_MASK: u64 = (1 << KEY_BITS) - 1;
+/// How many bits [`Position::key`] takes.
+pub(crate) const KEY_BITS: u32 = 49;
+pub(crate) const KEY_MASK: u64 = (1 << KEY_BITS) - 1;
 const SCORE_MASK: u64 = 0x7F;
 const BOUND_SHIFT: u32 = KEY_BITS + 7;
 const WORK_SHIFT: u32 = BOUND_SHIFT + 1;
 
 const _: () = assert!(Score::INDEX_COUNT <= SCORE_MASK + 1);
 
-impl Table {
+impl TranspositionTable {
     /// An empty table with 2 to the power of `log2_len` slots of 8 bytes, at least two.
     pub(crate) fn new(log2_len: u32) -> Self {
         assert!(log2_len >= 1, "the slots come in pairs");
@@ -138,8 +142,8 @@ mod tests {
     };
 
     /// A table with one pair of slots, which every position shares.
-    fn one_pair() -> Table {
-        Table::new(1)
+    fn one_pair() -> TranspositionTable {
+        TranspositionTable::new(1)
     }
 
     #[test]

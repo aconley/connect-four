@@ -11,7 +11,7 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 5;
 
 /// The time per move in the commands that ask for thousands of moves, when neither
 /// `--movetime` nor `--depth` is given.
-pub const QUICK_MOVE_TIME: Duration = Duration::from_millis(20);
+pub const DEFAULT_MOVE_TIME: Duration = Duration::from_millis(20);
 
 /// The help for an option that takes a player SPEC, after `subject`, which says what
 /// the player is for.

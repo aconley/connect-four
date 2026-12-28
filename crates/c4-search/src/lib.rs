@@ -8,7 +8,7 @@
 mod heuristic;
 mod player;
 mod search;
-mod table;
+mod transposition_table;
 mod value;
 
 pub use player::{AlphaBetaPlayer, Lookahead};

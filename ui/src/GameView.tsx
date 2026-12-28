@@ -33,12 +33,12 @@ export function GameView({
         <input
           type="checkbox"
           disabled={!isOpen}
-          checked={game.analysis !== null}
+          checked={game.analysis.kind === "on"}
           onChange={(event) => send({ type: "analyze", on: event.target.checked })}
         />
         Show what each move is worth
       </label>
-      {game.analysis !== null && game.status.kind !== "finished" && (
+      {game.analysis.kind === "on" && game.status.kind !== "finished" && (
         <p className="hint">{describeAnalysis(game)}</p>
       )}
     </section>

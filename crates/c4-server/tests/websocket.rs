@@ -106,7 +106,8 @@ impl Browser {
 
     /// Receives states until the analysis has a value for every move.
     fn wait_for_analysis(&mut self, mut state: Value) -> Value {
-        while state["analysis"].as_array().unwrap().len() < state["legal"].as_array().unwrap().len()
+        while state["analysis"]["values"].as_array().unwrap().len()
+            < state["legal"].as_array().unwrap().len()
         {
             state = self.receive();
         }
@@ -243,7 +244,7 @@ fn the_state_describes_the_game() {
             "legal": ["1", "2", "3", "4", "5", "6", "7"],
             "can_undo": true,
             "status": {"kind": "human_turn"},
-            "analysis": null,
+            "analysis": {"kind": "off"},
         })
     );
 }
@@ -262,7 +263,7 @@ fn the_analysis_says_what_each_move_is_worth_until_it_is_turned_off() {
     }
     let state = browser.analyze(true);
     let state = browser.wait_for_analysis(state);
-    let values = state["analysis"].as_array().unwrap();
+    let values = state["analysis"]["values"].as_array().unwrap();
     assert_eq!(values.len(), 7);
     assert_eq!(
         values[0],
@@ -281,7 +282,7 @@ fn the_analysis_says_what_each_move_is_worth_until_it_is_turned_off() {
         LATE_GAME.len() + 1
     );
 
-    assert_eq!(browser.analyze(false)["analysis"], Value::Null);
+    assert_eq!(browser.analyze(false)["analysis"], json!({"kind": "off"}));
 }
 
 #[test]
@@ -292,15 +293,18 @@ fn a_finished_game_has_an_empty_analysis_and_a_new_game_keeps_it_on() {
     for column in ["1", "2", "1", "2", "1", "2", "1"] {
         browser.play(column);
     }
-    assert_eq!(browser.analyze(true)["analysis"], json!([]));
+    assert_eq!(
+        browser.analyze(true)["analysis"],
+        json!({"kind": "on", "values": []})
+    );
     // The first moves are known in advance.
     let state = browser.new_game(human(), human());
     let state = browser.wait_for_analysis(state);
     assert_eq!(
-        state["analysis"][3],
+        state["analysis"]["values"][3],
         json!({"column": "4", "result": "win", "moves": 21})
     );
-    assert_eq!(browser.analyze(false)["analysis"], Value::Null);
+    assert_eq!(browser.analyze(false)["analysis"], json!({"kind": "off"}));
 }
 
 #[test]

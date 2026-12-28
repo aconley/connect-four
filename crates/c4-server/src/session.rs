@@ -9,7 +9,7 @@ use c4_solver::Solver;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::engine::{Answer, EngineOption, EngineThread};
-use crate::message::{GameSetup, GameState, MoveValue, PlayerChoice, Players, Status};
+use crate::message::{Analysis, GameSetup, GameState, PlayerChoice, Players, Status};
 
 /// The server's settings, the same for every game.
 pub struct Settings {
@@ -146,8 +146,8 @@ impl Session {
         self.game.position()
     }
 
-    /// The state to show in the browser, with what is known about the moves.
-    pub fn state(&self, analysis: Option<Vec<MoveValue>>) -> GameState {
+    /// The state to show in the browser. `analysis` is about the current position.
+    pub fn state(&self, analysis: Analysis) -> GameState {
         let position = self.game.position();
         let status = self.status();
         let legal = match status {

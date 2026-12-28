@@ -12,7 +12,7 @@ use c4_core::Position;
 use c4_solver::{MoveScore, Score, Solver};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::message::{MoveResult, MoveValue};
+use crate::message::{Analysis, MoveResult, MoveValue};
 
 /// Analyzes the games of one browser, while that is turned on. At most one position is
 /// analyzed at a time.
@@ -22,7 +22,7 @@ use crate::message::{MoveResult, MoveValue};
 pub struct Analyst {
     requests: std_mpsc::Sender<Request>,
     is_on: bool,
-    current: Option<Analysis>,
+    current: Option<PositionAnalysis>,
 }
 
 /// A position to analyze.
@@ -35,7 +35,7 @@ struct Request {
 }
 
 /// The analysis of one position. Dropping it stops the work.
-struct Analysis {
+struct PositionAnalysis {
     position: Position,
     cancel: Arc<AtomicBool>,
     /// Where the scores arrive. It closes when all have been sent.
@@ -44,7 +44,7 @@ struct Analysis {
     scores: Vec<MoveScore>,
 }
 
-impl Drop for Analysis {
+impl Drop for PositionAnalysis {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -79,17 +79,17 @@ impl Analyst {
         }
     }
 
-    /// What is known about the moves in `position`, by column, or `None` if the
-    /// analysis is off. Starts to analyze it, instead of any other position, if that
-    /// has not been done; [`scored`](Self::scored) then tells when to ask again.
-    pub fn analyze(&mut self, position: &Position) -> Option<Vec<MoveValue>> {
+    /// What is known about the moves in `position`. Unless the analysis is off, this
+    /// starts to analyze it, instead of any other position, if that has not been done;
+    /// [`scored`](Self::scored) then tells when to ask again.
+    pub fn analyze(&mut self, position: &Position) -> Analysis {
         if !self.is_on {
-            return None;
+            return Analysis::Off;
         }
         let current = match &mut self.current {
             Some(current) if current.position == *position => current,
             // Dropping the one before cancels it, so that the thread gets to this one.
-            other => other.insert(Analysis::start(&self.requests, *position)),
+            other => other.insert(PositionAnalysis::start(&self.requests, *position)),
         };
         while let Ok(score) = current.incoming.try_recv() {
             current.scores.push(score);
@@ -100,7 +100,9 @@ impl Analyst {
             let result = result_of(score, pieces);
             MoveValue { column, result }
         });
-        Some(values.collect())
+        Analysis::On {
+            values: values.collect(),
+        }
     }
 
     /// Waits until another move has been scored. Waits forever if none will be.
@@ -117,7 +119,7 @@ impl Analyst {
     }
 }
 
-impl Analysis {
+impl PositionAnalysis {
     /// Asks for the scores of the moves in `position`.
     fn start(requests: &std_mpsc::Sender<Request>, position: Position) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));

@@ -33,7 +33,7 @@
 //! {"type":"state","players":{"first":"human","second":{"engine":"greedy"}},
 //!  "moves":["4","4"],"board":[[],[],[],["first","second"],[],[],[]],
 //!  "winning_cells":[],"to_move":"first","legal":["1","2","3","4","5","6","7"],
-//!  "can_undo":true,"status":{"kind":"human_turn"},"analysis":null}
+//!  "can_undo":true,"status":{"kind":"human_turn"},"analysis":{"kind":"off"}}
 //! ```
 //!
 //! - `moves` has the columns of the moves so far. The sides alternate, starting
@@ -50,17 +50,18 @@
 //!   `engine_resigned`; or `engine_failed`, with a `reason`. In the last two
 //!   the engine is the side in `to_move`. If `can_undo` is true, an `undo`
 //!   resumes the game, with the engine restarted if it failed.
-//! - `analysis` is `null` while analysis is off. Otherwise it lists what the moves of
-//!   the side to move are worth under perfect play, as far as that is known yet:
+//! - `analysis` is `{"kind":"off"}`, or what the moves of the side to move are worth
+//!   under perfect play:
 //!
 //!   ```json
-//!   [{"column":"1","result":"draw"},{"column":"2","result":"loss","moves":7},
-//!    {"column":"4","result":"win","moves":4}]
+//!   {"kind":"on","values":[{"column":"1","result":"draw"},
+//!    {"column":"2","result":"loss","moves":7},{"column":"4","result":"win","moves":4}]}
 //!   ```
 //!
-//!   `moves` is how many more pieces the winner drops, including the winning one. The
-//!   list is empty in a finished game. Early in a game this can take
-//!   seconds, and each result is sent in a new `state` when it is ready.
+//!   `moves` is how many more pieces the winner drops, including the winning one.
+//!   `values` has only the moves whose worth is known yet. Early in a game this can take
+//!   seconds, and each result is sent in a new `state` when it is ready. In a finished
+//!   game there are no moves, so it stays empty.
 //!
 //! `{"type":"error","message":"..."}` answers a message that could not be
 //! carried out. The game is unchanged, and no `state` is sent in reply.
@@ -150,8 +151,22 @@ pub struct GameState {
     pub can_undo: bool,
     /// What the game is waiting for, or how it ended.
     pub status: Status,
-    /// What the moves are worth, as far as known, or `None` while analysis is off.
-    pub analysis: Option<Vec<MoveValue>>,
+    /// What the moves are worth.
+    pub analysis: Analysis,
+}
+
+/// What the browser is told about the worth of the moves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Analysis {
+    /// The browser has not asked for it.
+    Off,
+    /// The browser has asked for it.
+    On {
+        /// The moves that have been solved so far, by column. Empty if none has been yet,
+        /// and in a finished game, which has no moves.
+        values: Vec<MoveValue>,
+    },
 }
 
 /// What a move is worth to the side that makes it.
@@ -263,7 +278,7 @@ mod tests {
             legal: vec![four],
             can_undo: true,
             status: Status::HumanTurn,
-            analysis: None,
+            analysis: Analysis::Off,
         });
         assert_eq!(
             serde_json::to_string(&state).unwrap(),
@@ -271,27 +286,29 @@ mod tests {
                 r#"{"type":"state","players":{"first":"human","second":{"engine":"greedy"}},"#,
                 r#""moves":["4","4"],"board":[[],[],[],["first","second"],[],[],[]],"#,
                 r#""winning_cells":[{"column":"4","row":0}],"to_move":"first","legal":["4"],"#,
-                r#""can_undo":true,"status":{"kind":"human_turn"},"analysis":null}"#,
+                r#""can_undo":true,"status":{"kind":"human_turn"},"analysis":{"kind":"off"}}"#,
             )
         );
     }
 
     #[test]
-    fn move_values_are_written_as_documented() {
+    fn an_analysis_is_written_as_documented() {
         let value = |column: &str, result| MoveValue {
             column: column.parse().unwrap(),
             result,
         };
-        let values = [
-            value("1", MoveResult::Draw),
-            value("2", MoveResult::Loss { moves: 7 }),
-            value("4", MoveResult::Win { moves: 4 }),
-        ];
+        let analysis = Analysis::On {
+            values: vec![
+                value("1", MoveResult::Draw),
+                value("2", MoveResult::Loss { moves: 7 }),
+                value("4", MoveResult::Win { moves: 4 }),
+            ],
+        };
         assert_eq!(
-            serde_json::to_string(&values).unwrap(),
+            serde_json::to_string(&analysis).unwrap(),
             concat!(
-                r#"[{"column":"1","result":"draw"},{"column":"2","result":"loss","moves":7},"#,
-                r#"{"column":"4","result":"win","moves":4}]"#,
+                r#"{"kind":"on","values":[{"column":"1","result":"draw"},"#,
+                r#"{"column":"2","result":"loss","moves":7},{"column":"4","result":"win","moves":4}]}"#,
             )
         );
     }

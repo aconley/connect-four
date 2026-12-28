@@ -15,14 +15,15 @@ export type ShownValue =
  * off, the game is over or the column is full.
  */
 export function shownValue(game: GameState, column: string): ShownValue | null {
-  if (!isOpen(game, column) || game.analysis === null) return null;
-  const value = game.analysis.find((value) => value.column === column);
+  if (!isOpen(game, column) || game.analysis.kind === "off") return null;
+  const { values } = game.analysis;
+  const value = values.find((value) => value.column === column);
   if (!value) return { kind: "computing" };
   return {
     kind: "known",
     text: format(value),
     // Which is best is only known once all of them are.
-    isBest: !isComputing(game) && rank(value) === Math.max(...game.analysis.map(rank)),
+    isBest: !isComputing(game) && rank(value) === Math.max(...values.map(rank)),
   };
 }
 
@@ -30,7 +31,7 @@ export function shownValue(game: GameState, column: string): ShownValue | null {
 export function isComputing(game: GameState): boolean {
   const columns = game.board.map((_, index) => String(index + 1));
   const open = columns.filter((column) => isOpen(game, column));
-  return game.analysis !== null && game.analysis.length < open.length;
+  return game.analysis.kind === "on" && game.analysis.values.length < open.length;
 }
 
 function isOpen(game: GameState, column: string): boolean {

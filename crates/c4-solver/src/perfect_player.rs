@@ -1,4 +1,10 @@
 //! A player that never gives anything away.
+//!
+//! It runs an alpha-beta search, as `hard` does, but without a time limit: the search
+//! always goes on to the end of the game, so it never has to estimate a position. The
+//! [`Solver`] does that for the position after each legal move, and looks the first
+//! moves of a game up in the openings. How the search works is explained in the module
+//! [`solver`](crate::solver).
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;

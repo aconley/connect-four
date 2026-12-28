@@ -1,4 +1,7 @@
 //! What the search remembers about positions.
+//!
+//! Many orders of moves lead to the same position, which is called a transposition. With
+//! this table, the search doesn't have to start over each time.
 
 use c4_core::{Column, Position};
 
@@ -57,7 +60,7 @@ impl Entry {
 ///
 /// Every position has one slot that it can be in, which it shares with many others.
 /// The latest one stays: it is close to what the search looks at next.
-pub(crate) struct Table {
+pub(crate) struct TranspositionTable {
     /// Its length is a power of two.
     slots: Vec<Option<Slot>>,
 }
@@ -69,7 +72,7 @@ struct Slot {
     entry: Entry,
 }
 
-impl Table {
+impl TranspositionTable {
     /// An empty table with 2 to the power of `log2_len` slots, of 16 bytes each.
     pub(crate) fn new(log2_len: u32) -> Self {
         Self {
@@ -131,7 +134,7 @@ mod tests {
     #[test]
     fn positions_that_share_a_slot_are_not_confused() {
         // With two slots, five positions have to share.
-        let mut table = Table::new(1);
+        let mut table = TranspositionTable::new(1);
         let positions = ["", "1", "12", "123", "1234"].map(position);
         for (depth, position) in (1..).zip(&positions) {
             table.insert(position, entry(depth, Value::DRAW, Bound::Equal));

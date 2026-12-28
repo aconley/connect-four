@@ -113,6 +113,12 @@ first ones come from British Squares.)
 - Python settings are pydantic models, read from files that name only what differs
   from the defaults.
 - Return a struct with named fields rather than a pair.
+- Where the meaning of `None` or of an empty list isn't obvious, use an enum with named
+  variants, such as `Analysis::Off`, instead of an `Option`.
+- Private functions have a doc comment too, unless the name says it all. It says what the
+  function does, not that it "runs the command".
+- Data that only programs read is stored in a compact format, not JSON, and the format is
+  described where it is read.
 - A place on the board is a `Column`, `Row` or `Cell`, also in tests, not a number or a
   pair of numbers.
 - `while` loops in const contexts get a one-line comment that `for` is not

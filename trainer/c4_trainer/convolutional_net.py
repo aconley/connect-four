@@ -65,8 +65,8 @@ def _convolutional_trunk(channels: int, blocks: int) -> nn.Sequential:
     return nn.Sequential(
         _neighborhood_layer(INPUT_PLANES, channels),
         nn.BatchNorm2d(channels),
-        # In British Squares, this learned a little better than ReLU on positions with
-        # known results, and ran about as fast.
+        # In trials with another board game, this learned a little better than ReLU, and ran
+        # about as fast.
         nn.SiLU(),
         *(_ResidualBlock(channels) for _ in range(blocks)),
     )

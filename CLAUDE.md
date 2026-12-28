@@ -119,6 +119,9 @@ first ones come from British Squares.)
 - Return a struct with named fields rather than a pair.
 - Where the meaning of `None` or of an empty list isn't obvious, use an enum with named
   variants, such as `Analysis::Off`, instead of an `Option`.
+- Don't use a special number, such as minus infinity, for "none of them". Leave those out,
+  and return an `Option`.
+- The code explains itself without British Squares: no references to it in comments.
 - Private functions have a doc comment too, unless the name says it all. It says what the
   function does, not that it "runs the command".
 - Data that only programs read is stored in a compact format, not JSON, and the format is

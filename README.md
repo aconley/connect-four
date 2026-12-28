@@ -108,9 +108,24 @@ uv run --directory trainer python -m c4_trainer.grade
 It prints a table like this one, about as good as `random`:
 
 ```text
-net            no mistake  4 to 15  16 to 27  28 to 39  exact
-convolutional       61.6%    60.2%     62.7%     61.8%  34.7%
+           no mistake  4 to 15  16 to 27  28 to 39  exact
+net alone       61.6%    60.2%     62.7%     61.8%  34.7%
 ```
+
+A tree search finds better moves than the net alone, by looking at the positions that can follow, one at a time, where the net and the results so far say that it is worthwhile. There are two kinds: `puct`, the search of AlphaZero, and `gumbel`, a newer one that is made to learn from few positions. `--simulations` says how many positions they may look at for each move, and adds a row for each:
+
+```sh
+uv run --directory trainer python -m c4_trainer.grade --simulations 100
+```
+
+```text
+           no mistake  4 to 15  16 to 27  28 to 39  exact
+net alone       61.6%    60.2%     62.7%     61.8%  34.7%
+puct            90.3%    75.7%     96.1%     99.1%  80.2%
+gumbel          85.7%    69.2%     91.4%     96.5%  70.8%
+```
+
+With a net that knows nothing, the searches find only what follows from the ends of games that they reach, so they do best late in the game.
 
 The settings are in `trainer/c4_trainer/config.py`. For another net, write a file that names only what differs, like `trainer/configs/small.toml`, and add it to the command, here with `--config configs/small.toml`: paths start from `trainer/`.
 

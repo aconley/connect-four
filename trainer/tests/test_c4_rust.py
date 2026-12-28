@@ -3,12 +3,15 @@
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 import pytest
 from c4_rust import GradedPositions
 from pydantic import BaseModel
+
+from c4_trainer.net_evaluator import FloatArray
 
 GRADED_FILE = Path(__file__).parents[2] / "crates/c4-solver/graded_positions.jsonl"
 
@@ -149,3 +152,69 @@ def test_a_score_that_is_not_a_number_is_refused(
     scores[5, 3] = np.nan
     with pytest.raises(ValueError, match="not a number"):
         positions.grade(scores)
+
+
+def _knows_nothing(planes: FloatArray) -> tuple[FloatArray, FloatArray]:
+    """Finds all moves equally promising, and expects draws."""
+    return np.zeros((len(planes), 7), np.float32), np.zeros(len(planes), np.float32)
+
+
+METHODS: list[Literal["puct", "gumbel"]] = ["puct", "gumbel"]
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_a_search_finds_good_moves_even_without_a_net(
+    positions: GradedPositions, method: Literal["puct", "gumbel"]
+) -> None:
+    grades = positions.grade_search(_knows_nothing, method, 60)
+    # A random move is right in about 60%, also late in the game.
+    assert grades.without_mistake_by_stage["28 to 39"] > 0.95
+    assert grades.without_mistake > 0.75
+
+
+def test_a_search_shows_the_net_all_positions_at_once(positions: GradedPositions) -> None:
+    batches: list[FloatArray] = []
+
+    def evaluate(planes: FloatArray) -> tuple[FloatArray, FloatArray]:
+        batches.append(planes)
+        return _knows_nothing(planes)
+
+    positions.grade_search(evaluate, "gumbel", 1)
+    # First the positions themselves, and then one that follows each, unless the game is over.
+    np.testing.assert_array_equal(batches[0], positions.net_inputs())
+    assert 0.9 * len(batches[0]) < len(batches[1]) <= len(batches[0])
+
+
+@pytest.mark.parametrize(
+    ("logits", "values", "message"),
+    [
+        ((0, 6), 0.0, "the policy has the shape"),
+        ((1, 7), 0.0, "the policy has the shape"),
+        ((0, 7), np.nan, "not a finite number"),
+        ((0, 7), np.inf, "not a finite number"),
+    ],
+)
+def test_a_bad_answer_of_the_net_is_an_error(
+    positions: GradedPositions, logits: tuple[int, int], values: float, message: str
+) -> None:
+    more_rows, columns = logits
+
+    def evaluate(planes: FloatArray) -> tuple[FloatArray, FloatArray]:
+        shape = (len(planes) + more_rows, columns)
+        return np.zeros(shape, np.float32), np.full(len(planes), values, np.float32)
+
+    with pytest.raises(ValueError, match=message):
+        positions.grade_search(evaluate, "puct", 5)
+
+
+def test_an_error_of_the_net_reaches_the_caller(positions: GradedPositions) -> None:
+    def evaluate(planes: FloatArray) -> tuple[FloatArray, FloatArray]:
+        raise RuntimeError("out of memory")
+
+    with pytest.raises(RuntimeError, match="out of memory"):
+        positions.grade_search(evaluate, "puct", 5)
+
+
+def test_an_unknown_search_method_is_an_error(positions: GradedPositions) -> None:
+    with pytest.raises(ValueError, match="there is no search method"):
+        positions.grade_search(_knows_nothing, "alpha-beta", 5)  # type: ignore[arg-type]

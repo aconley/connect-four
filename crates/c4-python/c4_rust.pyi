@@ -1,6 +1,7 @@
 """The parts of the Rust code of Connect 4 that training a net needs."""
 
-from typing import Final, final
+from collections.abc import Callable
+from typing import Final, Literal, final
 
 import numpy as np
 import numpy.typing as npt
@@ -36,6 +37,24 @@ class GradedPositions:
         ignored, and of equal scores the one furthest to the left counts. Raises
         `ValueError` if the shape is another, or any score is not a number, even that of
         a full column: then something is wrong with the net.
+        """
+
+    def grade_search(
+        self,
+        evaluate: Callable[
+            [npt.NDArray[np.float32]], tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]
+        ],
+        method: Literal["puct", "gumbel"],
+        simulations: int,
+    ) -> Grades:
+        """Plays the move that a tree search finds in each position, and grades it.
+
+        `evaluate` runs the net on a batch of positions, given as `net_inputs` gives them.
+        It returns the logits of the moves, of shape (batch, COLUMNS), and how each game
+        will probably end for the player to move, from -1 for a loss to 1 for a win, of
+        shape (batch,). `method` is "puct" or "gumbel". Each search looks at up to
+        `simulations` positions, at least 1. Raises `ValueError` if the arrays have other
+        shapes, or hold anything that is not a finite number.
         """
 
 @final

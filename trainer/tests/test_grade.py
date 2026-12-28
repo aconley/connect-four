@@ -46,18 +46,20 @@ def test_grading_leaves_the_training_mode(training: bool, positions: GradedPosit
     assert net.training is training
 
 
-def test_the_command_prints_a_header_and_a_row(
+def test_the_command_prints_a_row_for_the_net_and_each_search(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = tmp_path / "tiny.toml"
     config.write_text("[net]\nchannels = 8\nblocks = 1\n")
-    monkeypatch.setattr(sys, "argv", ["grade", "--config", str(config)])
-    main()
-    header, row = capsys.readouterr().out.splitlines()
-    # "no mistake" and the names of the stages have spaces in them, so split on the
-    # gaps between columns.
-    titles = [title.strip() for title in header.split("  ") if title]
-    assert titles == ["net", "no mistake", "4 to 15", "16 to 27", "28 to 39", "exact"]
-    cells = row.split()
-    assert len(cells) == len(titles)
-    assert cells[0] == "convolutional"
+    for options, names in [
+        ([], ["net alone"]),
+        (["--simulations=2"], ["net alone", "puct", "gumbel"]),
+    ]:
+        monkeypatch.setattr(sys, "argv", ["grade", f"--config={config}", *options])
+        main()
+        header, *rows = capsys.readouterr().out.splitlines()
+        # Some names have spaces in them, so split on the gaps between columns.
+        cells = [[cell.strip() for cell in line.split("  ") if cell] for line in (header, *rows)]
+        assert cells[0] == ["no mistake", "4 to 15", "16 to 27", "28 to 39", "exact"]
+        assert [row[0] for row in cells[1:]] == names
+        assert all(len(row) == 6 for row in cells[1:])

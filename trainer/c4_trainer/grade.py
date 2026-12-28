@@ -1,4 +1,4 @@
-"""Measures how good the moves of a net are by itself, without a search.
+"""Measures how good the moves of a net are, by itself and with a tree search.
 
 The positions are those of `c4-referee grade`, and so is the table. Run
 `python -m c4_trainer.grade --help` to grade a net with random weights.
@@ -6,23 +6,18 @@ The positions are those of `c4-referee grade`, and so is the table. Run
 
 import argparse
 
-import torch
 from c4_rust import GradedPositions, Grades
 
 from c4_trainer.config import add_config_option
 from c4_trainer.net import PositionNet
+from c4_trainer.net_evaluator import net_evaluator
 
 
 def grade_net(net: PositionNet, positions: GradedPositions) -> Grades:
     """Grades the move that the net's policy likes best in each of the `positions`."""
-    was_training = net.training
-    # Batch normalization works differently in training.
-    net.eval()
-    planes = torch.from_numpy(positions.net_inputs()).to(next(net.parameters()).device)
-    with torch.no_grad():
-        policy = net(planes).policy
-    net.train(was_training)
-    return positions.grade(policy.numpy(force=True))
+    with net_evaluator(net) as evaluate:
+        policy, _ = evaluate(positions.net_inputs())
+    return positions.grade(policy)
 
 
 def main() -> None:
@@ -30,19 +25,35 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Grade the moves of a net with random weights.")
     add_config_option(parser)
     parser.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
+    parser.add_argument(
+        "--simulations",
+        type=int,
+        metavar="N",
+        help="also grade the net with each kind of tree search, which looks at N positions a move",
+    )
     args = parser.parse_args()
     net = args.config.create_net().to(args.device)
-    grades = grade_net(net, GradedPositions())
+    positions = GradedPositions()
 
-    stages = grades.without_mistake_by_stage
-    header = ["net", "no mistake", *stages, "exact"]
-    shares = [grades.without_mistake, *stages.values(), grades.exact]
-    row = [args.config.net.design, *(f"{share:.1%}" for share in shares)]
-    widths = [max(len(title), len(cell)) for title, cell in zip(header, row, strict=True)]
-    for line in (header, row):
-        name = line[0].ljust(widths[0])
-        numbers = (cell.rjust(width) for cell, width in zip(line[1:], widths[1:], strict=True))
-        print("  ".join([name, *numbers]))
+    grades = {"net alone": grade_net(net, positions)}
+    if args.simulations is not None:
+        with net_evaluator(net) as evaluate:
+            grades["puct"] = positions.grade_search(evaluate, "puct", args.simulations)
+            grades["gumbel"] = positions.grade_search(evaluate, "gumbel", args.simulations)
+    print_grades(grades)
+
+
+def print_grades(grades: dict[str, Grades]) -> None:
+    """Prints a table with a row for each of `grades`, which have the names of the rows."""
+    stages = next(iter(grades.values())).without_mistake_by_stage
+    rows = [["", "no mistake", *stages, "exact"]]
+    for name, grade in grades.items():
+        shares = [grade.without_mistake, *grade.without_mistake_by_stage.values(), grade.exact]
+        rows.append([name, *(f"{share:.1%}" for share in shares)])
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    for name, *cells in rows:
+        numbers = (cell.rjust(width) for cell, width in zip(cells, widths[1:], strict=True))
+        print("  ".join([name.ljust(widths[0]), *numbers]))
 
 
 if __name__ == "__main__":

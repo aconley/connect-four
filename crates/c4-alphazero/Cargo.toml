@@ -8,10 +8,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+arrayvec = "0.7"
 c4-core = { path = "../c4-core" }
+strum = { version = "0.28.0", features = ["derive"] }
 
 [dev-dependencies]
+c4-solver = { path = "../c4-solver" }
 c4-test-positions = { path = "../c4-test-positions" }
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

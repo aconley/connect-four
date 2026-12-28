@@ -1,0 +1,8 @@
+# Like `lower-rate`, but with a deeper search in self-play, which gives the net better moves
+# to learn from. Each round takes up to four times as long. For 200 rounds.
+
+[self_play]
+simulations = 400
+
+[training]
+lower_rate_after = [100]

@@ -4,14 +4,17 @@
 //!   Python, where it is trained, and from a finished file, without Python.
 //! - [`search_positions`] looks ahead with the help of a net, or of any other
 //!   [`Evaluator`]. It finds better moves than the net alone.
+//! - [`play_against_itself`] plays games with that search, for a net to learn from.
 
 mod evaluator;
 mod gumbel_rule;
 mod net_input;
 mod puct_rule;
+mod self_play;
 mod tree;
 mod tree_search;
 
 pub use evaluator::{Evaluator, Judgment};
 pub use net_input::{INPUT_PLANES, NetInput, net_input};
+pub use self_play::{GameResult, SelfPlayExample, SelfPlaySettings, play_against_itself};
 pub use tree_search::{SearchMethod, SearchResult, SearchSettings, search_positions};

@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from c4_trainer.convolutional_net import ConvolutionalNetSettings
 from c4_trainer.net import PositionNet
+from c4_trainer.self_play import SelfPlaySettings
+from c4_trainer.training import TrainingSettings
 
 # The settings of any design of the net. A second design makes this a union that
 # pydantic tells apart by `design`:
@@ -29,6 +31,10 @@ class Config(BaseModel):
     # What the net is made of.
     net: AnyNetSettings = ConvolutionalNetSettings()
 
+    # How it plays against itself, and how it learns from the games.
+    self_play: SelfPlaySettings = SelfPlaySettings()
+    training: TrainingSettings = TrainingSettings()
+
     # Picks the random choices, such as the weights of a new net.
     seed: int = Field(default=0, ge=0)
 
@@ -44,8 +50,9 @@ def read_config(file: Path) -> Config:
         return Config.model_validate(tomllib.load(toml))
 
 
-def add_config_option(parser: argparse.ArgumentParser) -> None:
-    """Adds `--config FILE` to a command line.
+# `_ActionsContainer` is what parsers and their groups of options have in common.
+def add_config_option(parser: argparse._ActionsContainer) -> None:
+    """Adds `--config FILE` to a command line, or to a group of its options.
 
     `args.config` is then the `Config` in the file, or the defaults without the option.
     """

@@ -6,7 +6,15 @@ from typing import Final, Literal, final
 import numpy as np
 import numpy.typing as npt
 
-__all__ = ["COLUMNS", "INPUT_PLANES", "ROWS", "GradedPositions", "Grades"]
+__all__ = [
+    "COLUMNS",
+    "INPUT_PLANES",
+    "ROWS",
+    "GradedPositions",
+    "Grades",
+    "SelfPlayExamples",
+    "play_against_itself",
+]
 
 INPUT_PLANES: Final[int]
 """How many planes the net sees of a position."""
@@ -75,4 +83,47 @@ class Grades:
     def exact(self) -> float:
         """The share of moves that no other move beats: they also win as soon, or lose
         as late, as possible.
+        """
+
+def play_against_itself(
+    evaluate: Callable[
+        [npt.NDArray[np.float32]], tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]
+    ],
+    *,
+    method: Literal["puct", "gumbel"],
+    simulations: int,
+    num_games: int,
+    most_random_moves: int,
+    num_parallel_games: int,
+    seed: int,
+) -> SelfPlayExamples:
+    """Lets a net play against itself, and returns every position in which there was more
+    than one legal move, to learn from.
+
+    `evaluate` runs the net, and `method` and `simulations` say how to search for each
+    move, all as for `GradedPositions.grade_search`. Each game starts with a random number of
+    random moves, from 0 to `most_random_moves`, which are not among the positions to learn
+    from. `num_parallel_games` of the `num_games` games are played side by side, and that
+    many positions is what `evaluate` mostly gets at once. The same `seed` gives the same
+    games, if the net gives the same answers.
+    """
+
+@final
+class SelfPlayExamples:
+    """Positions from self-play, and what the net should have said about them."""
+
+    @property
+    def planes(self) -> npt.NDArray[np.float32]:
+        """What the net sees: an array of shape (positions, INPUT_PLANES, ROWS, COLUMNS)."""
+
+    @property
+    def policy(self) -> npt.NDArray[np.float32]:
+        """The probability that the search gave each move, of shape (positions, COLUMNS).
+        0 for full columns.
+        """
+
+    @property
+    def result(self) -> npt.NDArray[np.int64]:
+        """How the game ended for the player to move, of shape (positions,): 0 for a win, 1
+        for a draw and 2 for a loss.
         """

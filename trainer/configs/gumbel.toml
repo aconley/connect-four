@@ -1,0 +1,4 @@
+# Like the defaults, but with Gumbel search in self-play, to compare the two.
+
+[self_play]
+method = "gumbel"

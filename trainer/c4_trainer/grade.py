@@ -1,16 +1,16 @@
 """Measures how good the moves of a net are, by itself and with a tree search.
 
 The positions are those of `c4-referee grade`, and so is the table. Run
-`python -m c4_trainer.grade --help` to grade a net with random weights.
+`python -m c4_trainer.grade --help` to grade a net with random weights, or a saved one.
 """
 
 import argparse
 
 from c4_rust import GradedPositions, Grades
 
-from c4_trainer.config import add_config_option
 from c4_trainer.net import PositionNet
 from c4_trainer.net_evaluator import net_evaluator
+from c4_trainer.saved_net import add_net_options, chosen_net
 
 
 def grade_net(net: PositionNet, positions: GradedPositions) -> Grades:
@@ -21,9 +21,11 @@ def grade_net(net: PositionNet, positions: GradedPositions) -> Grades:
 
 
 def main() -> None:
-    """Grades a net with random weights, and prints how it did."""
-    parser = argparse.ArgumentParser(description="Grade the moves of a net with random weights.")
-    add_config_option(parser)
+    """Grades a random or a saved net, and prints how it did."""
+    parser = argparse.ArgumentParser(
+        description="Grade the moves of a net with random weights, or of a saved one."
+    )
+    add_net_options(parser)
     parser.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
     parser.add_argument(
         "--simulations",
@@ -32,7 +34,7 @@ def main() -> None:
         help="also grade the net with each kind of tree search, which looks at N positions a move",
     )
     args = parser.parse_args()
-    net = args.config.create_net().to(args.device)
+    net = chosen_net(args).to(args.device)
     positions = GradedPositions()
 
     grades = {"net alone": grade_net(net, positions)}

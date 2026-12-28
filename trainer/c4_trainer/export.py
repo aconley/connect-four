@@ -10,8 +10,8 @@ is built. It has:
 - the output `result`, of shape (batch, 3): the probabilities of a win, a draw and
   a loss for the player to move.
 
-Run `python -m c4_trainer.export --help` to export a net with random weights, which is
-enough to try out the programs that use one.
+Run `python -m c4_trainer.export --help` to export a saved net, or one with random
+weights, which is enough to try out the programs that use one.
 """
 
 import argparse
@@ -22,8 +22,8 @@ import torch
 from c4_rust import COLUMNS, INPUT_PLANES, ROWS
 from torch import Tensor, nn
 
-from c4_trainer.config import add_config_option
 from c4_trainer.net import PositionNet
+from c4_trainer.saved_net import add_net_options, chosen_net
 
 # At every export, it warns that it can't handle nets that use `torchvision`, a package
 # that we neither use nor install. Its errors still show.
@@ -65,12 +65,14 @@ def export_net(net: PositionNet, path: Path) -> None:
 
 
 def main() -> None:
-    """Exports a net with random weights."""
-    parser = argparse.ArgumentParser(description="Write a net with random weights to an ONNX file.")
-    add_config_option(parser)
+    """Exports a random or a saved net."""
+    parser = argparse.ArgumentParser(
+        description="Write a net with random weights, or a saved one, to an ONNX file."
+    )
+    add_net_options(parser)
     parser.add_argument("path", type=Path, help="the file to write")
     args = parser.parse_args()
-    export_net(args.config.create_net(), args.path)
+    export_net(chosen_net(args), args.path)
 
 
 if __name__ == "__main__":

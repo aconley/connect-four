@@ -3,3 +3,4 @@ __pycache__/
 /trainer/.venv
 /trainer/.*_cache
 *.onnx
+/trainer/runs

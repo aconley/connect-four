@@ -23,6 +23,8 @@
 //! that are mostly chance.
 
 use c4_core::Column;
+use rand::Rng;
+use rand_distr::{Distribution, Exp1};
 
 use crate::tree::{Node, ROOT, Tree};
 use crate::tree_search::{SearchResult, SelectionRule, place_of_best};
@@ -31,10 +33,48 @@ use crate::tree_search::{SearchResult, SelectionRule, place_of_best};
 /// documentation.
 const EXPLORATION: f32 = 1.5;
 
+/// How much of the priors at the root is replaced by random numbers in self-play.
+const ROOT_NOISE: f32 = 0.25;
+
 /// Chooses moves as the [module documentation](self) explains.
-pub(crate) struct PuctRule;
+pub(crate) struct PuctRule {
+    /// For self-play, a random number for each column. See [`exploring`](Self::exploring).
+    root_noise: Option<[f32; Column::COUNT]>,
+}
+
+impl PuctRule {
+    /// The rule to find the best move.
+    pub(crate) fn new() -> Self {
+        Self { root_noise: None }
+    }
+
+    /// The rule for self-play. It mixes random numbers into the priors at the root, so that
+    /// once in a while the search looks closely at a move that the net thinks nothing of,
+    /// and the net finds out if that was wrong.
+    pub(crate) fn exploring(rng: &mut impl Rng) -> Self {
+        Self {
+            root_noise: Some(std::array::from_fn(|_| Exp1.sample(rng))),
+        }
+    }
+}
 
 impl SelectionRule for PuctRule {
+    fn root_expanded(&self, tree: &mut Tree) {
+        let Some(noise) = self.root_noise else {
+            return;
+        };
+        // The random numbers have to add up to 1, like the priors. They come from an
+        // exponential distribution, and dividing those by their sum makes all such numbers
+        // equally likely. That usually favors a few moves clearly. It is a Dirichlet
+        // distribution with parameter 1.
+        let children = tree.children_mut(ROOT);
+        let noise_of = |child: &Node| noise[child.column.index()];
+        let total: f32 = children.iter().map(noise_of).sum();
+        for child in children {
+            child.prior = (1.0 - ROOT_NOISE) * child.prior + ROOT_NOISE * noise_of(child) / total;
+        }
+    }
+
     fn choose_child(&self, tree: &Tree, parent: usize) -> usize {
         let parent_visits = tree.node(parent).visits;
         let score = |child: &Node| {
@@ -75,7 +115,11 @@ fn puct_score(average_value: f32, prior: f32, parent_visits: u32, own_visits: u3
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use c4_test_positions::position;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
 
     use super::*;
     use crate::Judgment;
@@ -83,14 +127,17 @@ mod tests {
 
     /// The place of the move at the root that the next simulation tries.
     fn next_at_root(priors: [f32; 7], visited: &[(usize, f32)]) -> usize {
-        PuctRule.choose_child(&tree_of(priors, 0.0, visited), ROOT)
+        PuctRule::new().choose_child(&tree_of(priors, /*judged_value=*/ 0.0, visited), ROOT)
     }
 
     #[test]
     fn a_rarely_tried_move_can_deserve_more_than_a_better_one() {
         // The example in the documentation.
-        assert!((puct_score(0.3, 0.2, 100, 59) - 0.35).abs() < 1e-6);
-        assert!((puct_score(0.1, 0.2, 100, 9) - 0.4).abs() < 1e-6);
+        let (prior, parent_visits) = (0.2, 100);
+        let often_tried = puct_score(0.3, prior, parent_visits, /*own_visits=*/ 59);
+        let rarely_tried = puct_score(0.1, prior, parent_visits, /*own_visits=*/ 9);
+        assert!((often_tried - 0.35).abs() < 1e-6);
+        assert!((rarely_tried - 0.4).abs() < 1e-6);
     }
 
     #[test]
@@ -121,19 +168,43 @@ mod tests {
         // The first visit to column 4 judges it, and the second tries the opponent's reply in
         // column 1. The values are for the side to move at the root.
         for (value_of_reply, expected) in [(-0.8, 0), (0.8, 1)] {
-            let tree = tree_of(EVEN, 0.0, &[(3, 0.0), (3, value_of_reply)]);
-            assert_eq!(PuctRule.choose_child(&tree, after_column_4), expected);
+            let tree = tree_of(
+                EVEN,
+                /*judged_value=*/ 0.0,
+                &[(3, 0.0), (3, value_of_reply)],
+            );
+            assert_eq!(
+                PuctRule::new().choose_child(&tree, after_column_4),
+                expected
+            );
         }
     }
 
     #[test]
     fn the_most_visited_move_is_played_even_if_another_has_a_better_value() {
         let visited = [(1, 0.2), (0, 0.9), (1, 0.2), (3, 0.0)];
-        let result = PuctRule.result(&tree_of(EVEN, 0.0, &visited));
+        let result = PuctRule::new().result(&tree_of(EVEN, /*judged_value=*/ 0.0, &visited));
         assert_eq!(result.column.to_string(), "2");
         // The policy is the share of the four visits. The one that judged the position itself
         // doesn't count.
         assert_eq!(result.policy, [0.25, 0.5, 0.0, 0.25, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn noise_replaces_a_quarter_of_the_priors_and_favors_other_moves_each_time() {
+        let mut rng = StdRng::seed_from_u64(1);
+        let mut favorites = HashSet::new();
+        for _ in 0..50 {
+            let mut tree = tree_of(EVEN, /*judged_value=*/ 0.0, &[]);
+            let rule = PuctRule::exploring(&mut rng);
+            rule.root_expanded(&mut tree);
+            let priors = tree.children(ROOT).iter().map(|child| child.prior);
+            assert!((priors.clone().sum::<f32>() - 1.0).abs() < 1e-5);
+            // Each keeps three quarters of its own.
+            assert!(priors.clone().all(|prior| prior >= 0.75 / 7.0));
+            favorites.insert(rule.choose_child(&tree, ROOT));
+        }
+        assert_eq!(favorites.len(), 7);
     }
 
     #[test]
@@ -148,7 +219,7 @@ mod tests {
             let leaf = tree.find_leaf(|_, _| 0).unwrap();
             tree.expand(leaf, &judgment);
         }
-        let result = PuctRule.result(&tree);
+        let result = PuctRule::new().result(&tree);
         assert_eq!(result.column.to_string(), "2");
         assert_eq!(result.policy, [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     }

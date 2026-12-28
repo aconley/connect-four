@@ -59,6 +59,13 @@ pub(crate) struct Leaf {
     path: Vec<usize>,
 }
 
+impl Leaf {
+    /// Whether this is the position that the search started from.
+    pub(crate) fn is_root(&self) -> bool {
+        self.path == [ROOT]
+    }
+}
+
 /// All positions that a search has looked at, and what it found out about them.
 pub(crate) struct Tree {
     root_position: Position,
@@ -85,6 +92,12 @@ impl Tree {
     /// if that has not been judged.
     pub(crate) fn children(&self, parent: usize) -> &[Node] {
         &self.nodes[self.nodes[parent].children.clone()]
+    }
+
+    /// The same as [`children`](Self::children), to change them.
+    pub(crate) fn children_mut(&mut self, parent: usize) -> &mut [Node] {
+        let children = self.nodes[parent].children.clone();
+        &mut self.nodes[children]
     }
 
     /// Walks from the root to a position that has to be judged, and returns it.

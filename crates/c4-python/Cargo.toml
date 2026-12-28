@@ -23,6 +23,7 @@ c4-solver = { path = "../c4-solver" }
 # Hands arrays of numbers to NumPy and back.
 numpy = "0.30"
 pyo3 = "0.30"
+rand = "0.10"
 
 [lints]
 workspace = true

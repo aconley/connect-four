@@ -18,6 +18,7 @@
 use std::num::NonZeroU32;
 
 use c4_core::{Column, Position};
+use rand::Rng;
 
 use crate::gumbel_rule::GumbelRule;
 use crate::puct_rule::PuctRule;
@@ -83,7 +84,10 @@ pub fn search_positions<E: Evaluator>(
 }
 
 /// Lets `evaluator` judge the positions of `leaves`, all at once and in the same order.
-fn judge<E: Evaluator>(leaves: &[Leaf], evaluator: &mut E) -> Result<Vec<Judgment>, E::Error> {
+pub(crate) fn judge<E: Evaluator>(
+    leaves: &[Leaf],
+    evaluator: &mut E,
+) -> Result<Vec<Judgment>, E::Error> {
     let positions: Vec<Position> = leaves.iter().map(|leaf| leaf.position).collect();
     let judgments = evaluator.evaluate(&positions)?;
     assert_eq!(judgments.len(), positions.len(), "a judgment for each");
@@ -92,6 +96,9 @@ fn judge<E: Evaluator>(leaves: &[Leaf], evaluator: &mut E) -> Result<Vec<Judgmen
 
 /// What the two kinds of tree search do differently.
 pub(crate) trait SelectionRule {
+    /// Called once, when the moves at the root have been added to `tree`.
+    fn root_expanded(&self, _tree: &mut Tree) {}
+
     /// Which move from `parent` the next simulation should try: its place among
     /// [`Tree::children`].
     ///
@@ -128,9 +135,29 @@ impl TreeSearch {
     pub(crate) fn new(position: Position, settings: &SearchSettings) -> Self {
         let simulations = settings.simulations.get();
         let rule: Box<dyn SelectionRule> = match settings.method {
-            SearchMethod::Puct => Box::new(PuctRule),
-            SearchMethod::Gumbel => Box::new(GumbelRule { simulations }),
+            SearchMethod::Puct => Box::new(PuctRule::new()),
+            SearchMethod::Gumbel => Box::new(GumbelRule::new(simulations)),
         };
+        Self::with_rule(position, rule, simulations)
+    }
+
+    /// A search for a move in self-play, from `position`, in which the game must not be over.
+    /// Unlike [`new`](Self::new), it also tries out other moves than the best ones, by using
+    /// random numbers.
+    pub(crate) fn exploring(
+        position: Position,
+        settings: &SearchSettings,
+        rng: &mut impl Rng,
+    ) -> Self {
+        let simulations = settings.simulations.get();
+        let rule: Box<dyn SelectionRule> = match settings.method {
+            SearchMethod::Puct => Box::new(PuctRule::exploring(rng)),
+            SearchMethod::Gumbel => Box::new(GumbelRule::exploring(simulations, rng)),
+        };
+        Self::with_rule(position, rule, simulations)
+    }
+
+    fn with_rule(position: Position, rule: Box<dyn SelectionRule>, simulations: u32) -> Self {
         Self {
             tree: Tree::new(position),
             rule,
@@ -156,7 +183,11 @@ impl TreeSearch {
 
     /// Completes the simulation that found `leaf`.
     pub(crate) fn expand(&mut self, leaf: Leaf, judgment: &Judgment) {
+        let is_root = leaf.is_root();
         self.tree.expand(leaf, judgment);
+        if is_root {
+            self.rule.root_expanded(&mut self.tree);
+        }
     }
 
     /// What the search found. It must be done.
@@ -208,7 +239,11 @@ mod tests {
         for method in METHODS {
             // X has three in column 1. Then either side is to move.
             for moves in ["121212", "12121"] {
-                let result = search(position(moves), &settings(method, 100), no_idea);
+                let result = search(
+                    position(moves),
+                    &settings(method, /*simulations=*/ 100),
+                    no_idea,
+                );
                 assert_eq!(result.column.to_string(), "1", "{method:?} after {moves}");
                 assert!(result.policy[0] > 0.5, "{method:?}: {result:?}");
             }
@@ -218,11 +253,15 @@ mod tests {
     #[test]
     fn the_nets_favorite_is_played_if_the_values_say_nothing() {
         for method in METHODS {
-            let result = search(Position::new(), &settings(method, 32), |position| {
-                let mut judgment = no_idea(position);
-                judgment.policy_logits[5] = 4.0;
-                judgment
-            });
+            let result = search(
+                Position::new(),
+                &settings(method, /*simulations=*/ 32),
+                |position| {
+                    let mut judgment = no_idea(position);
+                    judgment.policy_logits[5] = 4.0;
+                    judgment
+                },
+            );
             assert_eq!(result.column.to_string(), "6", "{method:?}");
             assert!(result.policy[5] > 0.8, "{method:?}: {result:?}");
         }
@@ -232,22 +271,26 @@ mod tests {
     fn the_values_overrule_the_nets_favorite() {
         for method in METHODS {
             // Column 6 looks promising, but whoever has a piece in column 2 stands better.
-            let result = search(Position::new(), &settings(method, 200), |position| {
-                let mut judgment = no_idea(position);
-                judgment.policy_logits[5] = 1.0;
-                let column = "2".parse().unwrap();
-                let bottom = c4_core::Row::all().next().unwrap();
-                let owner = position.piece_at(c4_core::Cell {
-                    column,
-                    row: bottom,
-                });
-                judgment.value = match owner {
-                    Some(side) if side == position.to_move() => 0.8,
-                    Some(_) => -0.8,
-                    None => 0.0,
-                };
-                judgment
-            });
+            let result = search(
+                Position::new(),
+                &settings(method, /*simulations=*/ 200),
+                |position| {
+                    let mut judgment = no_idea(position);
+                    judgment.policy_logits[5] = 1.0;
+                    let column = "2".parse().unwrap();
+                    let bottom = c4_core::Row::all().next().unwrap();
+                    let owner = position.piece_at(c4_core::Cell {
+                        column,
+                        row: bottom,
+                    });
+                    judgment.value = match owner {
+                        Some(side) if side == position.to_move() => 0.8,
+                        Some(_) => -0.8,
+                        None => 0.0,
+                    };
+                    judgment
+                },
+            );
             assert_eq!(result.column.to_string(), "2", "{method:?}: {result:?}");
         }
     }
@@ -283,7 +326,7 @@ mod tests {
             value: (position.key() % 100) as f32 / 100.0 - 0.5,
         };
         for method in METHODS {
-            let settings = settings(method, 60);
+            let settings = settings(method, /*simulations=*/ 60);
             let Ok(together) = search_positions(&positions, &settings, &mut JudgeWith(judge));
             for (position, result) in positions.into_iter().zip(together) {
                 assert_eq!(result, search(position, &settings, judge), "{method:?}");
@@ -303,7 +346,7 @@ mod tests {
         }
         let result = search_positions(
             &[Position::new()],
-            &settings(SearchMethod::Gumbel, 10),
+            &settings(SearchMethod::Gumbel, /*simulations=*/ 10),
             &mut Broken,
         );
         assert_eq!(result, Err("broken"));
@@ -320,7 +363,7 @@ mod tests {
             let scores = Solver::shared().scores_by_column(&position);
             let best = scores.iter().flatten().copied().map(result_of).max();
             for method in METHODS {
-                let found = search(position, &settings(method, 2000), no_idea);
+                let found = search(position, &settings(method, /*simulations=*/ 2000), no_idea);
                 let score = scores[found.column.index()];
                 prop_assert_eq!(score.map(result_of), best, "{:?}", method);
             }

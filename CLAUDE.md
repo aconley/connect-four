@@ -126,6 +126,9 @@ first ones come from British Squares.)
   function does, not that it "runs the command".
 - Data that only programs read is stored in a compact format, not JSON, and the format is
   described where it is read.
+- Say at the call what a bare number means, if the function's name doesn't:
+  `GumbelRule::new(/*simulations=*/ 5)`.
+- A number of things is called `num_games`, not `games`.
 - A place on the board is a `Column`, `Row` or `Cell`, also in tests, not a number or a
   pair of numbers.
 - `while` loops in const contexts get a one-line comment that `for` is not

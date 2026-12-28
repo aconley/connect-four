@@ -1,0 +1,5 @@
+# Like the defaults, but the learning rate falls after round 100. Without that, the first run
+# stopped getting better there. For 200 rounds.
+
+[training]
+lower_rate_after = [100]

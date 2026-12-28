@@ -12,21 +12,24 @@ use pyo3::pymodule;
 
 #[pymodule]
 mod c4_rust {
-    use std::num::NonZeroU32;
+    use std::num::{NonZeroU32, NonZeroUsize};
 
     use c4_alphazero::{
-        Evaluator, Judgment, NetInput, SearchMethod, SearchSettings, net_input, search_positions,
+        Evaluator, GameResult, Judgment, NetInput, SearchMethod, SearchSettings, SelfPlaySettings,
+        net_input, search_positions,
     };
     use c4_core::{Column, Position, Row};
     use c4_players::Game;
     use c4_solver::{GradedPosition, MoveGrades, graded_positions};
     use numpy::{
-        PyArray1, PyArray4, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+        PyArray1, PyArray2, PyArray4, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
         PyUntypedArrayMethods,
     };
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::{IntoPyDict, PyDict};
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
 
     /// How many planes the net sees of a position.
     #[pymodule_export]
@@ -135,6 +138,70 @@ mod c4_rust {
             }
             Ok(Grades(grades))
         }
+    }
+
+    /// Lets a net play against itself, and returns every position in which there was more
+    /// than one legal move, to learn from.
+    ///
+    /// `evaluate` runs the net, and `method` and `simulations` say how to search for each
+    /// move, all as for `GradedPositions.grade_search`. Each game starts with a random number
+    /// of random moves, from 0 to `most_random_moves`, which are not among the positions to
+    /// learn from. `num_parallel_games` of the `num_games` games are played side by
+    /// side, and that many positions is what `evaluate` mostly gets at once. The same `seed`
+    /// gives the same games, if the net gives the same answers.
+    #[pyfunction]
+    #[pyo3(signature = (evaluate, *, method, simulations, num_games, most_random_moves, num_parallel_games, seed))]
+    fn play_against_itself(
+        evaluate: Bound<'_, PyAny>,
+        method: &str,
+        simulations: NonZeroU32,
+        num_games: usize,
+        most_random_moves: u32,
+        num_parallel_games: NonZeroUsize,
+        seed: u64,
+    ) -> PyResult<SelfPlayExamples> {
+        let settings = SelfPlaySettings {
+            search: SearchSettings {
+                method: search_method(method)?,
+                simulations,
+            },
+            num_games,
+            most_random_moves,
+            num_parallel_games,
+        };
+        let py = evaluate.py();
+        let examples = c4_alphazero::play_against_itself(
+            &settings,
+            &mut PythonEvaluator(evaluate),
+            &mut StdRng::seed_from_u64(seed),
+        )?;
+        let positions: Vec<Position> = examples.iter().map(|example| example.position).collect();
+        let policies: Vec<[f32; COLUMNS]> = examples.iter().map(|example| example.policy).collect();
+        let results = examples.iter().map(|example| match example.result {
+            GameResult::Win => 0,
+            GameResult::Draw => 1,
+            GameResult::Loss => 2,
+        });
+        Ok(SelfPlayExamples {
+            planes: net_inputs(py, &positions)?.unbind(),
+            policy: PyArray1::from_slice(py, policies.as_flattened())
+                .reshape([examples.len(), COLUMNS])?
+                .unbind(),
+            result: PyArray1::from_iter(py, results).unbind(),
+        })
+    }
+
+    /// Positions from self-play, and what the net should have said about them.
+    #[pyclass(frozen, get_all)]
+    struct SelfPlayExamples {
+        /// What the net sees: an array of shape (positions, INPUT_PLANES, ROWS, COLUMNS).
+        planes: Py<PyArray4<f32>>,
+        /// The probability that the search gave each move, of shape (positions, COLUMNS). 0
+        /// for full columns.
+        policy: Py<PyArray2<f32>>,
+        /// How the game ended for the player to move, of shape (positions,): 0 for a win, 1
+        /// for a draw and 2 for a loss.
+        result: Py<PyArray1<i64>>,
     }
 
     /// The method called `name`.

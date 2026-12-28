@@ -22,14 +22,17 @@
 //! | 2 | 5 more, and again until the simulations are used up | 16 |
 //!
 //! So the simulations go to the decision between the best moves, and not to confirming the
-//! first of them. Better means a higher sum of two numbers:
+//! first of them. Better means a higher sum of three numbers:
 //!
 //! ```text
-//! log(prior)  +  value bonus
+//! noise  +  log(prior)  +  value bonus
 //! ```
 //!
-//! The paper adds a random number with a *Gumbel* distribution to each sum, which gives the
-//! search its name. That is for self-play, to vary the games. Here we want the best move.
+//! The noise is random in self-play, and 0 when we want the best move. It has a *Gumbel*
+//! distribution, which gives the search its name and has a special property: the move with
+//! the highest `noise + log(prior)` is a random move with exactly the prior as its
+//! probability. So the search tries out other moves in step with what the net believes.
+//! Once the values are known, the bonus is mostly larger than the noise.
 //!
 //! # 2. The net learns from the values, not from the visits
 //!
@@ -58,8 +61,10 @@
 
 use arrayvec::ArrayVec;
 use c4_core::Column;
+use rand::Rng;
+use rand_distr::{Distribution, Gumbel};
 
-use crate::tree::{ROOT, Tree, log_softmax};
+use crate::tree::{Node, ROOT, Tree, log_softmax};
 use crate::tree_search::{SearchResult, SelectionRule, place_of_best};
 
 /// The value bonus of the best move is this many times the most visits of a move, after
@@ -78,20 +83,45 @@ type MoveNumbers = ArrayVec<f32, { Column::COUNT }>;
 
 /// Chooses moves as the [module documentation](self) explains.
 pub(crate) struct GumbelRule {
+    /// The noise for each column. All 0 when we want the best move.
+    noise: [f32; Column::COUNT],
     /// How many simulations the search has.
-    pub(crate) simulations: u32,
+    simulations: u32,
 }
 
 impl GumbelRule {
+    /// The rule to find the best move with this many simulations.
+    pub(crate) fn new(simulations: u32) -> Self {
+        Self {
+            noise: [0.0; Column::COUNT],
+            simulations,
+        }
+    }
+
+    /// The rule for self-play, with noise.
+    pub(crate) fn exploring(simulations: u32, rng: &mut impl Rng) -> Self {
+        let gumbel = Gumbel::new(0.0, 1.0).expect("the scale is not 0");
+        Self {
+            noise: std::array::from_fn(|_| gumbel.sample(rng)),
+            simulations,
+        }
+    }
+
     /// The best of the moves at the root that have `visits` visits, as its place among
     /// [`Tree::children`]. There must be such a move.
     fn best_at_root(&self, tree: &Tree, visits: u32) -> usize {
-        let moves = tree.children(ROOT).iter().zip(value_bonuses(tree, ROOT));
-        let still_in = moves
+        let children: &[Node] = tree.children(ROOT);
+        let bonuses: MoveNumbers = value_bonuses(tree, ROOT);
+        let still_in = children
+            .iter()
+            .zip(bonuses)
             .enumerate()
             .filter(|(_, (child, _))| child.visits == visits);
-        place_of_best(still_in.map(|(place, (child, bonus))| (place, child.log_prior + bonus)))
-            .expect("some move has this many visits")
+        let scores = still_in.map(|(place, (child, bonus))| {
+            let noise = self.noise[child.column.index()];
+            (place, noise + child.log_prior + bonus)
+        });
+        place_of_best(scores).expect("some move has this many visits")
     }
 }
 
@@ -254,12 +284,12 @@ mod tests {
 
     #[test]
     fn a_missing_value_is_between_the_nets_and_those_of_the_visited_moves() {
-        let tree = tree_of(EVEN, 0.3, &[]);
+        let tree = tree_of(EVEN, /*judged_value=*/ 0.3, &[]);
         assert!((missing_value(&tree, ROOT) - 0.3).abs() < 1e-6);
         // Three times the prior, so its value counts three times as much: their average is
         // (3 * 0.8 + 1 * 0.4) / 4 = 0.7, which counts as two visits against one of 0.1.
         let priors = [0.3, 0.1, 0.12, 0.12, 0.12, 0.12, 0.12];
-        let tree = tree_of(priors, 0.1, &[(0, 0.8), (1, 0.4)]);
+        let tree = tree_of(priors, /*judged_value=*/ 0.1, &[(0, 0.8), (1, 0.4)]);
         let missing = missing_value(&tree, ROOT);
         assert!(
             (missing - (0.1 + 2.0 * 0.7) / 3.0).abs() < 1e-5,
@@ -269,7 +299,7 @@ mod tests {
 
     #[test]
     fn the_value_bonuses_run_from_zero_to_a_tenth_of_the_visits() {
-        let tree = tree_of(EVEN, 0.0, &[(0, 0.5), (1, -0.5)]);
+        let tree = tree_of(EVEN, /*judged_value=*/ 0.0, &[(0, 0.5), (1, -0.5)]);
         let bonuses = value_bonuses(&tree, ROOT);
         // The most visits are 1, and the missing values are 0, halfway between.
         for (bonus, expected) in bonuses.iter().zip([5.1, 0.0, 2.55, 2.55]) {
@@ -280,7 +310,7 @@ mod tests {
     #[test]
     fn without_any_difference_in_value_the_policy_stays_the_nets() {
         let priors = [0.4, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1];
-        let tree = tree_of(priors, 0.2, &[(0, 0.2), (1, 0.2)]);
+        let tree = tree_of(priors, /*judged_value=*/ 0.2, &[(0, 0.2), (1, 0.2)]);
         for (improved, prior) in improved_policy(&tree, ROOT).iter().zip(priors) {
             assert!((improved - prior).abs() < 1e-4);
         }
@@ -291,7 +321,7 @@ mod tests {
         // The other five moves are as good as impossible.
         let priors = [0.9, 0.1, 1e-20, 1e-20, 1e-20, 1e-20, 1e-20];
         let visited = [(0, -0.2), (1, 0.2)].repeat(10);
-        let improved = improved_policy(&tree_of(priors, 0.0, &visited), ROOT);
+        let improved = improved_policy(&tree_of(priors, /*judged_value=*/ 0.0, &visited), ROOT);
         assert!((improved[0] - 0.02).abs() < 0.005, "{improved:?}");
         assert!((improved[1] - 0.98).abs() < 0.005, "{improved:?}");
     }
@@ -300,9 +330,22 @@ mod tests {
     fn of_the_most_visited_moves_the_best_is_chosen() {
         // The first move has the best value, but was dropped after one visit.
         let visited = [(0, 0.9), (1, 0.1), (1, 0.1), (2, 0.3), (2, 0.3)];
-        let tree = tree_of(EVEN, 0.0, &visited);
-        let rule = GumbelRule { simulations: 5 };
+        let tree = tree_of(EVEN, /*judged_value=*/ 0.0, &visited);
+        let rule = GumbelRule::new(/*simulations=*/ 5);
         assert_eq!(rule.result(&tree).column.to_string(), "3");
+    }
+
+    #[test]
+    fn noise_changes_the_move_but_not_what_the_net_learns() {
+        let visited = [(0, 0.1), (1, 0.1), (2, 0.1)];
+        let tree = tree_of(EVEN, /*judged_value=*/ 0.0, &visited);
+        let without = GumbelRule::new(/*simulations=*/ 3).result(&tree);
+        let mut with = GumbelRule::new(/*simulations=*/ 3);
+        with.noise[2] = 100.0;
+        let with = with.result(&tree);
+        assert_eq!(without.column.to_string(), "1");
+        assert_eq!(with.column.to_string(), "3");
+        assert_eq!(with.policy, without.policy);
     }
 
     #[test]

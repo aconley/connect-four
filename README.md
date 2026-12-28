@@ -1,6 +1,6 @@
 # Connect 4
 
-Connect 4 engine in Rust, on the way to an AlphaZero-style player that learns the game by playing against itself. So far it has the rules, players that search ahead and two simple ones, an exact solver with a player that never errs, a page to play on, a referee that runs tournaments, and the neural net that will learn the game, still untrained. It follows [British Squares](https://github.com/aconley/british-squares), and starts from parts of it.
+Connect 4 engine in Rust, on the way to an AlphaZero-style player that learns the game by playing against itself. So far it has the rules, players that search ahead and two simple ones, an exact solver with a player that never errs, a page to play on, a referee that runs tournaments, and the neural net, with the program that teaches it the game. No trained net can be played against yet. It follows [British Squares](https://github.com/aconley/british-squares), and starts from parts of it.
 
 ## Play in the browser
 
@@ -99,7 +99,7 @@ The 1,296 positions come from random games, so in many of them the best move is 
 
 ## The neural net
 
-`trainer/` has the neural net, in Python with PyTorch. It doesn't learn yet. This grades a net with random weights on the same positions as above, by the move it likes best in each. It needs Rust and [uv](https://docs.astral.sh/uv/) 0.11 or later, which installs PyTorch and the other packages the first time (several GB on Linux, where they include GPU support), and builds our Rust code as a Python module:
+`trainer/` has the neural net, in Python with PyTorch. This grades a net with random weights on the same positions as above, by the move it likes best in each. It needs Rust and [uv](https://docs.astral.sh/uv/) 0.11 or later, which installs PyTorch and the other packages the first time (several GB on Linux, where they include GPU support), and builds our Rust code as a Python module:
 
 ```sh
 uv run --directory trainer python -m c4_trainer.grade
@@ -127,7 +127,7 @@ gumbel          85.7%    69.2%     91.4%     96.5%  70.8%
 
 With a net that knows nothing, the searches find only what follows from the ends of games that they reach, so they do best late in the game.
 
-The settings are in `trainer/c4_trainer/config.py`. For another net, write a file that names only what differs, like `trainer/configs/small.toml`, and add it to the command, here with `--config configs/small.toml`: paths start from `trainer/`.
+The settings are in `trainer/c4_trainer/config.py`. For another net, write a file that names only what differs, like `trainer/configs/small.toml`, and add it to a command, here with `--config configs/small.toml`: paths start from `trainer/`.
 
 This writes a net to `trainer/net.onnx`, a file that programs without Python can run:
 
@@ -135,14 +135,47 @@ This writes a net to `trainer/net.onnx`, a file that programs without Python can
 uv run --directory trainer python -m c4_trainer.export net.onnx
 ```
 
-To try the same on a graphics card, add `--device cuda` on a computer with an NVIDIA card and Linux, or `--device mps` on a Mac. [Modal](https://modal.com) rents cards by the second. Create an account there, and connect this computer to it once:
+### Training
+
+A net learns by playing against itself. In each round it plays 1,000 games, guided by a tree search and starting with a few random moves, and then learns to suggest the moves that the search found, and to expect the results that the games had. This trains a net in the folder `trainer/runs/first`:
+
+```sh
+uv run --directory trainer python -m c4_trainer.learn runs/first --rounds 100
+```
+
+After each round it prints how the net does on the graded positions. It can be stopped at any time, and the same command goes on after the last finished round. `--rounds` counts all rounds since the start, so a higher number continues a finished run.
+
+The net after each round is saved in `runs/first/nets/`. `--net` instead of `--config` makes the commands above use a saved net:
+
+```sh
+uv run --directory trainer python -m c4_trainer.grade --net runs/first/nets/0100.pt --simulations 800
+```
+
+### On a graphics card
+
+With the default settings, training needs a graphics card. Add `--device cuda` on a computer with an NVIDIA card and Linux, or `--device mps` on a Mac. [Modal](https://modal.com) rents cards by the second. Create an account there, and connect this computer to it once:
 
 ```sh
 uv run --directory trainer --group modal modal setup
 ```
 
-Then this grades the net there. The first time, Modal takes several minutes to install everything:
+Then this grades an untrained net there, to see that everything works. The first time, Modal takes several minutes to install everything:
 
 ```sh
-uv run --directory trainer --group modal modal run modal_app.py
+uv run --directory trainer --group modal modal run modal_app.py::grade_untrained
+```
+
+And this trains one. With `--detach` it goes on when this computer is switched off. It stops after 6 hours at the latest, and the same command goes on with it:
+
+```sh
+uv run --directory trainer --group modal modal run --detach modal_app.py::train --name first --rounds 200
+```
+
+That took 20 minutes there, and made a net that gives nothing away in 95.8% of the graded positions by itself, and in 98.8% with 100 simulations. It hardly got better after round 100. The files in `trainer/configs/` have other settings to compare with, such as `--name lower-rate --config configs/lower-rate.toml`. Runs with different names can go on at the same time.
+
+This copies the run to `trainer/runs/first`, also while it is still going:
+
+```sh
+mkdir -p trainer/runs
+uv run --directory trainer --group modal modal volume get --force c4-runs first runs
 ```

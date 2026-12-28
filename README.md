@@ -1,6 +1,6 @@
 # Connect 4
 
-Connect 4 engine in Rust, on the way to an AlphaZero-style player that learns the game by playing against itself. So far it has the rules, players that search ahead and two simple ones, an exact solver with a player that never errs, a page to play on, and a referee that runs tournaments. It follows [British Squares](https://github.com/aconley/british-squares), and starts from parts of it.
+Connect 4 engine in Rust, on the way to an AlphaZero-style player that learns the game by playing against itself. So far it has the rules, players that search ahead and two simple ones, an exact solver with a player that never errs, a page to play on, a referee that runs tournaments, and the neural net that will learn the game, still untrained. It follows [British Squares](https://github.com/aconley/british-squares), and starts from parts of it.
 
 ## Play in the browser
 
@@ -96,3 +96,38 @@ random:0       61.7%    58.3%     61.6%     65.3%  34.2%
 ```
 
 The 1,296 positions come from random games, so in many of them the best move is easy to find, and the early ones tell the players apart best. They are in `crates/c4-solver/graded_positions.jsonl`, and `cargo run --release -p c4-solver -- graded-positions <file>` makes new ones.
+
+## The neural net
+
+`trainer/` has the neural net, in Python with PyTorch. It doesn't learn yet. This grades a net with random weights on the same positions as above, by the move it likes best in each. It needs Rust and [uv](https://docs.astral.sh/uv/) 0.11 or later, which installs PyTorch and the other packages the first time (several GB on Linux, where they include GPU support), and builds our Rust code as a Python module:
+
+```sh
+uv run --directory trainer python -m c4_trainer.grade
+```
+
+It prints a table like this one, about as good as `random`:
+
+```text
+net            no mistake  4 to 15  16 to 27  28 to 39  exact
+convolutional       61.6%    60.2%     62.7%     61.8%  34.7%
+```
+
+The settings are in `trainer/c4_trainer/config.py`. For another net, write a file that names only what differs, like `trainer/configs/small.toml`, and add it to the command, here with `--config configs/small.toml`: paths start from `trainer/`.
+
+This writes a net to `trainer/net.onnx`, a file that programs without Python can run:
+
+```sh
+uv run --directory trainer python -m c4_trainer.export net.onnx
+```
+
+To try the same on a graphics card, add `--device cuda` on a computer with an NVIDIA card and Linux, or `--device mps` on a Mac. [Modal](https://modal.com) rents cards by the second. Create an account there, and connect this computer to it once:
+
+```sh
+uv run --directory trainer --group modal modal setup
+```
+
+Then this grades the net there. The first time, Modal takes several minutes to install everything:
+
+```sh
+uv run --directory trainer --group modal modal run modal_app.py
+```

@@ -1,4 +1,4 @@
-import itertools
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -6,22 +6,19 @@ import onnxruntime
 import pytest
 import torch
 
-from c4_trainer.export import export_net
-from c4_trainer.convolutional_net import BoardNet, RulesPreset, TrunkDesign
-from tests.weights import fill_empty_weights
+from c4_trainer.convolutional_net import ConvolutionalNet
+from c4_trainer.export import export_net, main
 
 
-@pytest.fixture(scope="module", params=itertools.product(RulesPreset, TrunkDesign), ids="-".join)
+@pytest.fixture(scope="module")
 def exported(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> tuple[BoardNet, onnxruntime.InferenceSession]:
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[ConvolutionalNet, onnxruntime.InferenceSession]:
     """A net in training, and the same net read back from its file."""
     torch.manual_seed(1)
-    rules, design = request.param
-    net = BoardNet(rules, channels=8, blocks=2, design=design)
-    fill_empty_weights(net)
+    net = ConvolutionalNet(channels=8, blocks=2)
     # In training, batch normalization also remembers averages, and uses them to play.
-    net(torch.randn(16, 5, 5, 5))
+    net(torch.randn(16, 3, 6, 7))
     path: Path = tmp_path_factory.mktemp("net") / "net.onnx"
     export_net(net, path)
     session = onnxruntime.InferenceSession(path, providers=["CPUExecutionProvider"])
@@ -30,10 +27,10 @@ def exported(
 
 @pytest.mark.parametrize("batch", [1, 2, 33])
 def test_exported_net_gives_the_same_answers(
-    exported: tuple[BoardNet, onnxruntime.InferenceSession], batch: int
+    exported: tuple[ConvolutionalNet, onnxruntime.InferenceSession], batch: int
 ) -> None:
     net, session = exported
-    planes = torch.randn(batch, 5, 5, 5)
+    planes = torch.randn(batch, 3, 6, 7)
     policy, result = session.run(["policy", "result"], {"planes": planes.numpy()})
     net.eval()
     with torch.no_grad():
@@ -42,14 +39,19 @@ def test_exported_net_gives_the_same_answers(
     np.testing.assert_allclose(result, expected.result.softmax(dim=1).numpy(), atol=1e-5)
 
 
-def test_exported_net_names_its_rules(
-    exported: tuple[BoardNet, onnxruntime.InferenceSession],
-) -> None:
-    net, session = exported
-    assert session.get_modelmeta().custom_metadata_map["rules"] == net.rules.value
-
-
-def test_exporting_leaves_the_net_in_training(tmp_path: Path) -> None:
-    net = BoardNet(RulesPreset.SQUARES, channels=8, blocks=1)
+@pytest.mark.parametrize("training", [True, False])
+def test_exporting_leaves_the_training_mode(training: bool, tmp_path: Path) -> None:
+    net = ConvolutionalNet(channels=8, blocks=1).train(training)
     export_net(net, tmp_path / "net.onnx")
-    assert all(module.training for module in net.modules())
+    assert all(module.training is training for module in net.modules())
+
+
+def test_the_command_writes_a_file_that_loads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "tiny.toml"
+    config.write_text("[net]\nchannels = 8\nblocks = 1\n")
+    path = tmp_path / "net.onnx"
+    monkeypatch.setattr(sys, "argv", ["export", str(path), "--config", str(config)])
+    main()
+    onnxruntime.InferenceSession(path, providers=["CPUExecutionProvider"])

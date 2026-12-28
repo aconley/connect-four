@@ -1,0 +1,31 @@
+# How `uv` builds the module. `trainer/pyproject.toml` asks for it.
+
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "c4-rust"
+description = "The Rust code of Connect 4 as a Python module, for training nets"
+version = "0.1.0"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = ["numpy>=2.5"]
+
+[tool.maturin]
+# With the versions in `Cargo.lock`.
+locked = true
+
+[tool.uv]
+# `uv run` builds the module again when one of these has changed.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "c4_rust.pyi" },
+    { file = "../../Cargo.toml" },
+    { file = "../../Cargo.lock" },
+    { file = "../../rust-toolchain.toml" },
+    { file = "../*/Cargo.toml" },
+    { file = "../*/src/**/*.rs" },
+    { file = "../c4-solver/*.jsonl" },
+    { file = "../c4-solver/*.bin" },
+]

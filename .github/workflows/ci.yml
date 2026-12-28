@@ -19,6 +19,7 @@ jobs:
       # Installs the channel and components named in rust-toolchain.toml.
       - run: rustup toolchain install
       - run: cargo fmt --all --check
+      # Also checks `c4-python`, which needs the Python that this machine comes with.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       # Counting millions of positions takes too long without optimization.
@@ -43,3 +44,21 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+
+  trainer:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: trainer
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx install uv==0.13.15
+      # Builds our Rust code, as a Python module.
+      - run: rustup toolchain install
+      - run: uv sync --locked
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run --group modal mypy c4_trainer tests modal_app.py
+      # Checks that `c4_rust.pyi` describes what is in the module.
+      - run: uv run python -m mypy.stubtest c4_rust --allowlist tests/stubtest_allowlist.txt
+      - run: uv run pytest

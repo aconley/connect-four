@@ -1,0 +1,17 @@
+[package]
+name = "c4-alphazero"
+description = "What an AlphaZero-style player of Connect 4 needs besides its net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+c4-core = { path = "../c4-core" }
+
+[dev-dependencies]
+c4-test-positions = { path = "../c4-test-positions" }
+
+[lints]
+workspace = true

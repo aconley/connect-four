@@ -1,0 +1,2 @@
+# maturin wraps the module in a package of the same name.
+c4_rust.c4_rust

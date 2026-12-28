@@ -19,7 +19,10 @@ follows `aconley/british-squares`, which is finished, and copies from its `main`
   look at.
 - Toolchain is pinned to stable via `rust-toolchain.toml`. CI runs fmt, clippy
   with `-D warnings`, tests, and `cargo doc --no-deps` with
-  `RUSTDOCFLAGS="-D warnings"`.
+  `RUSTDOCFLAGS="-D warnings"`. For `trainer/`, it runs ruff, mypy and pytest.
+- `crates/c4-python` is the Rust code as the Python module `c4_rust`. `uv run` builds it
+  again when the Rust code has changed. Change `c4_rust.pyi` together with it. Cargo
+  commands with `--workspace` need a Python 3.9 or later on the path because of it.
 
 ## How each PR is made (mandatory)
 
@@ -78,8 +81,8 @@ text. Use the GitHub username `aconley` and the noreply address
   columns and rows count from zero, and row 0 is the bottom one.
 - The bits of a `Bitboard` go up the columns: `bit = 7 * column + row`, with an
   empty bit above each column. Only `Bitboard` knows this layout.
-- `unsafe` is forbidden. The PyO3 crate may allow it if its generated code needs
-  it; anywhere else, ask first, with a measured gain. `Cargo.lock` is committed.
+- `unsafe` is forbidden, also in the PyO3 crate, whose generated code doesn't need an
+  exception. Ask first, with a measured gain. `Cargo.lock` is committed.
 - Libraries define their errors with `thiserror`. Programs use `anyhow`.
 - Mark small, hot, non-generic methods in library crates `#[inline]`
   (cross-crate inlining). No `#[inline(always)]` without a benchmark.
@@ -96,9 +99,10 @@ text. Use the GitHub username `aconley` and the noreply address
   up in a list. Only the command line can name a program to run.
 - Dependencies are locked. New versions must be at least a week old when they
   are chosen (`.cargo/config.toml`, `ui/.npmrc` and `trainer/pyproject.toml`),
-  and npm and Python packages may not run code when they are installed. Packages
-  still run code when we build or use them, so add only common ones with a clear
-  purpose, and turn off features that we don't need. GitHub's Dependabot alerts,
+  and npm and Python packages may not run code when they are installed, except our
+  own `c4-rust`, which has to be built. Packages still run code when we build or
+  use them, so add only common ones with a clear purpose, and turn off features
+  that we don't need. GitHub's Dependabot alerts,
   enabled in the repository settings, report known vulnerabilities on `main`.
 
 ## Learned from review

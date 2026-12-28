@@ -1,0 +1,6 @@
+# A small net, which is quick on a computer without a graphics card.
+
+[net]
+design = "convolutional"
+channels = 32
+blocks = 4

@@ -1,0 +1,28 @@
+[package]
+name = "c4-python"
+description = "The Rust code of Connect 4 as a Python module, for training nets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# What Python imports.
+name = "c4_rust"
+crate-type = ["cdylib"]
+# The tests are in Python, in `trainer/tests/test_c4_rust.py`.
+test = false
+doctest = false
+
+[dependencies]
+c4-alphazero = { path = "../c4-alphazero" }
+c4-core = { path = "../c4-core" }
+c4-players = { path = "../c4-players" }
+c4-solver = { path = "../c4-solver" }
+# Hands arrays of numbers to NumPy and back.
+numpy = "0.30"
+pyo3 = "0.30"
+
+[lints]
+workspace = true

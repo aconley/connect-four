@@ -112,8 +112,7 @@ fn grade(
         let column = player
             .new_game()
             .and_then(|()| player.choose_move(game, limits))
-            .with_context(|| name.clone())?
-            .with_context(|| format!("{name} chose no move"))?;
+            .with_context(|| name.clone())?;
         grades
             .add(game.moves().len(), &graded.scores, column)
             .with_context(|| format!("{name} chose the full column {column}"))?;

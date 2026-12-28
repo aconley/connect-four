@@ -132,7 +132,7 @@ first ones come from British Squares.)
 - Test names say what is tested (`greedy_blocks_a_win`),
   not `it_...`; split a test that checks several unrelated things.
 - Fallible interfaces return errors rather than panicking (e.g. `Player`
-  returns `Result<Option<Column>, PlayerError>`).
+  returns `Result<Column, PlayerError>`).
 - A stacked PR merged into a base branch that was already merged lands on a
   dead branch, not `main`. Before the maintainer merges, check each PR's base
   is `main` or an open PR's branch.

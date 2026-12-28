@@ -1,7 +1,7 @@
 //! Plays whole games between the simple players.
 
 use c4_core::{Outcome, Side};
-use c4_players::{Game, GreedyPlayer, Player, RandomPlayer, SearchLimits};
+use c4_players::{Game, GreedyPlayer, Player, PlayerError, RandomPlayer, SearchLimits};
 use proptest::prelude::*;
 
 /// A game has at most 42 moves, so a longer game means a player misbehaved.
@@ -9,7 +9,7 @@ const MAX_PLIES: usize = 42;
 
 /// Plays `first` against `second` to the end, checking that every move the
 /// players choose is legal (`Game::play` rejects anything else) and that
-/// they return `Ok(None)` once the game is over.
+/// they say so once the game is over.
 fn play_game<'a>(first: &'a mut dyn Player, second: &'a mut dyn Player) -> Game {
     first.new_game().unwrap();
     second.new_game().unwrap();
@@ -26,13 +26,17 @@ fn play_game<'a>(first: &'a mut dyn Player, second: &'a mut dyn Player) -> Game 
         };
         let column = player
             .choose_move(&game, &SearchLimits::default())
-            .expect("simple players never fail")
-            .expect("players return a move while the game is going");
+            .expect("simple players never fail");
         game.play(column).expect("players choose legal moves");
     }
     for player in [first, second] {
         let column = player.choose_move(&game, &SearchLimits::default());
-        assert_eq!(column, Ok(None), "{} after the end", player.name());
+        assert_eq!(
+            column,
+            Err(PlayerError::GameOver),
+            "{} after the end",
+            player.name()
+        );
     }
     game
 }

@@ -65,10 +65,7 @@ pub fn grade_random_positions(
 fn random_game(random: &mut RandomPlayer, moves: usize) -> Option<Game> {
     let mut game = Game::new();
     for _ in 0..moves {
-        let column = random
-            .choose_move(&game, &SearchLimits::default())
-            .ok()
-            .flatten()?;
+        let column = random.choose_move(&game, &SearchLimits::default()).ok()?;
         game.play(column).expect("random moves are legal");
     }
     Some(game).filter(|game| !game.is_over())

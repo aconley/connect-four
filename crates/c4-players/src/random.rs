@@ -25,11 +25,8 @@ impl Player for RandomPlayer {
         "random"
     }
 
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        _limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
-        Ok(game.position().legal_moves().choose(&mut self.rng))
+    fn choose_move(&mut self, game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
+        let legal = game.position().legal_moves();
+        legal.choose(&mut self.rng).ok_or(PlayerError::GameOver)
     }
 }

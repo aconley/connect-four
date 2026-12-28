@@ -21,8 +21,16 @@ use crate::message::{Analysis, MoveResult, MoveValue};
 /// before. So a browser that changes the position quickly cannot pile up work.
 pub struct Analyst {
     requests: std_mpsc::Sender<Request>,
-    is_on: bool,
-    current: Option<PositionAnalysis>,
+    state: AnalystState,
+}
+
+/// Whether an [`Analyst`] is on.
+enum AnalystState {
+    Off,
+    On {
+        /// The analysis of the latest position, or `None` before the first one.
+        current: Option<PositionAnalysis>,
+    },
 }
 
 /// A position to analyze.
@@ -66,16 +74,17 @@ impl Analyst {
         });
         Self {
             requests,
-            is_on: false,
-            current: None,
+            state: AnalystState::Off,
         }
     }
 
     /// Turns the analysis on or off.
     pub fn set_on(&mut self, on: bool) {
-        self.is_on = on;
-        if !on {
-            self.current = None;
+        match (on, &self.state) {
+            (false, _) => self.state = AnalystState::Off,
+            (true, AnalystState::Off) => self.state = AnalystState::On { current: None },
+            // The analysis goes on.
+            (true, AnalystState::On { .. }) => {}
         }
     }
 
@@ -83,10 +92,10 @@ impl Analyst {
     /// starts to analyze it, instead of any other position, if that has not been done;
     /// [`scored`](Self::scored) then tells when to ask again.
     pub fn analyze(&mut self, position: &Position) -> Analysis {
-        if !self.is_on {
+        let AnalystState::On { current } = &mut self.state else {
             return Analysis::Off;
-        }
-        let current = match &mut self.current {
+        };
+        let current = match current {
             Some(current) if current.position == *position => current,
             // Dropping the one before cancels it, so that the thread gets to this one.
             other => other.insert(PositionAnalysis::start(&self.requests, *position)),
@@ -108,7 +117,9 @@ impl Analyst {
     /// Waits until another move has been scored. Waits forever if none will be.
     /// Nothing is lost if the future is dropped before it completes.
     pub async fn scored(&mut self) {
-        if let Some(current) = &mut self.current
+        if let AnalystState::On {
+            current: Some(current),
+        } = &mut self.state
             && let Some(score) = current.incoming.recv().await
         {
             // `analyze` takes any others that are waiting.

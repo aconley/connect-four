@@ -70,7 +70,9 @@ impl SubprocessPlayer {
         match player.shake_hands() {
             Ok(()) => Ok(player),
             Err(PlayerError::Failed(reason)) => Err(reason),
-            Err(PlayerError::Resigned) => unreachable!("only `choose` can be resigned"),
+            Err(PlayerError::Resigned | PlayerError::GameOver) => {
+                unreachable!("only `choose` can end so")
+            }
         }
     }
 
@@ -172,14 +174,10 @@ impl Player for SubprocessPlayer {
 
     /// Asks the engine for a move in `game`: sends `choose` with the whole move
     /// list and `limits`, and waits for the move. The move is not checked for
-    /// legality. A finished game gives `Ok(None)` without asking the engine.
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
+    /// legality. In a finished game the engine is not asked.
+    fn choose_move(&mut self, game: &Game, limits: &SearchLimits) -> Result<Column, PlayerError> {
         if game.is_over() {
-            return Ok(None);
+            return Err(PlayerError::GameOver);
         }
         let choose = Command::Choose {
             moves: game.moves().to_vec(),
@@ -189,7 +187,7 @@ impl Player for SubprocessPlayer {
             .move_time
             .map(|t| t.saturating_add(self.reply_timeout));
         match self.exchange(&choose, timeout)? {
-            Reply::Move { column } => Ok(Some(column)),
+            Reply::Move { column } => Ok(column),
             Reply::Resign {} => Err(PlayerError::Resigned),
             other => Err(self.fail(format!("`choose` was answered with {}", json(&other)))),
         }

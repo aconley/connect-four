@@ -84,16 +84,12 @@ impl<Input: BufRead, Output: Write> Player for HumanPlayer<Input, Output> {
         "human"
     }
 
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        _limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
+    fn choose_move(&mut self, game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
         if game.is_over() {
-            return Ok(None);
+            return Err(PlayerError::GameOver);
         }
         match self.prompt_for_move(game) {
-            Ok(column) => Ok(Some(column)),
+            Ok(column) => Ok(column),
             Err(Interrupted::Resigned) => Err(PlayerError::Resigned),
             Err(Interrupted::InputEnded) => Err(PlayerError::Failed(INPUT_ENDED.to_owned())),
             Err(Interrupted::Terminal(error)) => {
@@ -133,7 +129,7 @@ mod tests {
     fn choose_with_script(
         game: &Game,
         script: impl AsRef<[u8]>,
-    ) -> (Result<Option<Column>, PlayerError>, String) {
+    ) -> (Result<Column, PlayerError>, String) {
         let mut out = Vec::new();
         let result = HumanPlayer::new(Cursor::new(script), &mut out)
             .choose_move(game, &SearchLimits::default());
@@ -144,7 +140,7 @@ mod tests {
     fn reprompts_until_the_move_is_legal() {
         // Garbage, off the board, a full column.
         let (result, out) = choose_with_script(&game("111111"), "hello\n8\n1\nHELP\n  2 \n");
-        assert_eq!(result, Ok(Some("2".parse().unwrap())));
+        assert_eq!(result, Ok("2".parse().unwrap()));
         assert!(out.contains("Cannot read \"hello\""));
         assert!(out.contains("Cannot read \"8\""));
         assert!(out.contains("Column 1 is full."));
@@ -154,7 +150,7 @@ mod tests {
     #[test]
     fn input_that_is_not_text_gets_a_new_prompt() {
         let (result, out) = choose_with_script(&Game::new(), b"\xff\n4\n");
-        assert_eq!(result, Ok(Some("4".parse().unwrap())));
+        assert_eq!(result, Ok("4".parse().unwrap()));
         assert!(out.contains("Cannot read"));
     }
 
@@ -187,7 +183,7 @@ mod tests {
         let finished = game("1212121");
         assert_eq!(
             choose_with_script(&finished, "1\n"),
-            (Ok(None), String::new())
+            (Err(PlayerError::GameOver), String::new())
         );
     }
 }

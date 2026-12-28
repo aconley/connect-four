@@ -39,16 +39,18 @@ pub enum PlayerError {
     /// protocol, a closed input, and so on. Holds a short reason for logs.
     #[error("the player failed: {0}")]
     Failed(String),
+    /// The game is already over, so there is no move to choose. Nobody should ask then.
+    #[error("there is no move to choose, because the game is over")]
+    GameOver,
 }
 
 /// Something that chooses moves: a simple heuristic, a search engine, or a
 /// wrapper around a human or a subprocess.
 ///
 /// Every method that talks to the player can fail, because some players
-/// (humans, subprocesses) can resign or break down at any time. Players
-/// that cannot fail simply always return `Ok`. After
-/// [`PlayerError::Resigned`] the player remains usable and
-/// [`new_game`](Player::new_game) starts afresh; after
+/// (humans, subprocesses) can resign or break down at any time. After
+/// [`PlayerError::Resigned`] or [`PlayerError::GameOver`] the player remains
+/// usable and [`new_game`](Player::new_game) starts afresh; after
 /// [`PlayerError::Failed`], later calls may keep failing.
 pub trait Player {
     /// A short name for logs and result tables.
@@ -68,17 +70,13 @@ pub trait Player {
     /// long.
     fn stop_when(&mut self, _stop: Arc<AtomicBool>) {}
 
-    /// Chooses a move for the side to move in `game`, or returns `Ok(None)`
-    /// exactly when the game is already over.
+    /// Chooses a move for the side to move in `game`. The error is
+    /// [`PlayerError::GameOver`] exactly when the game is already over.
     ///
     /// A returned move must be legal in the current position. Takes the whole
     /// [`Game`] rather than just its position so that a player can reuse work
     /// from earlier moves.
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError>;
+    fn choose_move(&mut self, game: &Game, limits: &SearchLimits) -> Result<Column, PlayerError>;
 }
 
 #[cfg(test)]

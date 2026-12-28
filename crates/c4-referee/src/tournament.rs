@@ -106,8 +106,6 @@ fn random_openings(count: u32, moves: usize, seed: u64) -> Vec<Game> {
             for _ in 0..moves {
                 let column = random
                     .choose_move(&game, &SearchLimits::default())
-                    .ok()
-                    .flatten()
                     .expect("a game this short is not over");
                 game.play(column).expect("random moves are legal");
             }

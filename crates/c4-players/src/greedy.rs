@@ -35,14 +35,10 @@ impl Player for GreedyPlayer {
         "greedy"
     }
 
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        _limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
+    fn choose_move(&mut self, game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
         let position = game.position();
         if let Some(column) = winning_move(position) {
-            return Ok(Some(column));
+            return Ok(column);
         }
         let mut candidates: Vec<Column> = position
             .legal_moves()
@@ -53,13 +49,12 @@ impl Player for GreedyPlayer {
             candidates = position.legal_moves().collect();
         }
         let from_center = |column: &Column| column.index().abs_diff(Column::COUNT / 2);
-        let Some(nearest) = candidates.iter().map(from_center).min() else {
-            return Ok(None);
-        };
-        Ok(candidates
+        let nearest = candidates.iter().map(from_center).min();
+        candidates
             .into_iter()
-            .filter(|column| from_center(column) == nearest)
-            .choose(&mut self.rng))
+            .filter(|column| Some(from_center(column)) == nearest)
+            .choose(&mut self.rng)
+            .ok_or(PlayerError::GameOver)
     }
 }
 
@@ -75,11 +70,11 @@ mod tests {
         let moves = moves.chars().map(|m| m.to_string().parse().unwrap());
         let game = Game::from_moves(moves).unwrap();
         let chosen: BTreeSet<String> = (0..40)
-            .filter_map(|seed| {
+            .map(|seed| {
                 GreedyPlayer::new(seed)
                     .choose_move(&game, &SearchLimits::default())
                     .expect("greedy never fails")
-                    .map(|column| column.to_string())
+                    .to_string()
             })
             .collect();
         chosen.into_iter().collect()
@@ -126,10 +121,5 @@ mod tests {
     fn greedy_still_moves_when_every_move_loses() {
         // X has columns 3 to 5 of the bottom row, open at both ends.
         assert_eq!(choices("33445"), "4");
-    }
-
-    #[test]
-    fn greedy_returns_none_when_the_game_is_over() {
-        assert_eq!(choices("1212121"), "");
     }
 }

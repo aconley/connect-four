@@ -226,6 +226,9 @@ impl Session {
             Some(PlayerError::Failed(reason)) => Status::EngineFailed {
                 reason: reason.clone(),
             },
+            Some(error @ PlayerError::GameOver) => Status::EngineFailed {
+                reason: error.to_string(),
+            },
             None => match self.seat(self.game.position().to_move()) {
                 Seat::Human => Status::HumanTurn,
                 Seat::Engine { .. } => Status::EngineTurn,

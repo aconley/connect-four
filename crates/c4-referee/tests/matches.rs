@@ -24,8 +24,6 @@ enum BadPlayer {
     ColumnOne,
     /// Returns this error.
     Error(PlayerError),
-    /// Returns no move, as if the game were over.
-    NoMove,
 }
 
 impl Player for BadPlayer {
@@ -33,15 +31,10 @@ impl Player for BadPlayer {
         "bad"
     }
 
-    fn choose_move(
-        &mut self,
-        _game: &Game,
-        _limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
+    fn choose_move(&mut self, _game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
         match self {
-            Self::ColumnOne => Ok(Some(column("1"))),
+            Self::ColumnOne => Ok(column("1")),
             Self::Error(error) => Err(error.clone()),
-            Self::NoMove => Ok(None),
         }
     }
 }
@@ -91,11 +84,11 @@ fn a_failure_loses_with_the_players_reason() {
 }
 
 #[test]
-fn no_move_while_the_game_goes_on_is_a_player_failure() {
-    let record = play_against_greedy(BadPlayer::NoMove, Side::Second);
+fn saying_that_the_game_is_over_while_it_goes_on_is_a_player_failure() {
+    let record = play_against_greedy(BadPlayer::Error(PlayerError::GameOver), Side::Second);
     assert_eq!(record.termination, Termination::PlayerFailure);
     assert_eq!(record.winner, Some(Side::First));
-    assert!(record.reason.unwrap().contains("not over"));
+    assert!(record.reason.unwrap().contains("but it is not"));
 }
 
 #[test]

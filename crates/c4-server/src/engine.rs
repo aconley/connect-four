@@ -156,10 +156,14 @@ fn choose_move(
     current.stop_when(Arc::clone(&request.stop));
     let (current, column) = catch_crash(|| {
         let column = match current.choose_move(game, limits) {
-            Ok(Some(column)) if game.position().is_legal(column) => Ok(column),
-            Ok(Some(column)) => Err(PlayerError::Failed(IllegalMove(column).to_string())),
-            Ok(None) => Err(PlayerError::Failed("chose no move".to_owned())),
-            Err(error) => Err(error),
+            Ok(column) if !game.position().is_legal(column) => {
+                Err(PlayerError::Failed(IllegalMove(column).to_string()))
+            }
+            // Wrong, since engines are only asked while the game goes on.
+            Err(PlayerError::GameOver) => Err(PlayerError::Failed(
+                "it said that the game is over, but it is not".to_owned(),
+            )),
+            column => column,
         };
         Ok((current, column))
     })?;
@@ -205,7 +209,7 @@ mod tests {
             &mut self,
             _game: &Game,
             _limits: &SearchLimits,
-        ) -> Result<Option<Column>, PlayerError> {
+        ) -> Result<Column, PlayerError> {
             panic!("a bug in the engine");
         }
     }
@@ -231,9 +235,9 @@ mod tests {
         assert!(column.is_ok());
     }
 
-    /// Chooses the same column, or no move, in every position.
+    /// Makes the same choice in every position.
     struct StubbornPlayer {
-        column: Option<Column>,
+        choice: Result<Column, PlayerError>,
     }
 
     impl Player for StubbornPlayer {
@@ -245,8 +249,8 @@ mod tests {
             &mut self,
             _game: &Game,
             _limits: &SearchLimits,
-        ) -> Result<Option<Column>, PlayerError> {
-            Ok(self.column)
+        ) -> Result<Column, PlayerError> {
+            self.choice.clone()
         }
     }
 
@@ -256,10 +260,18 @@ mod tests {
         // Column 1 is full.
         let request = request_for(Game::from_moves([first; Row::COUNT]).unwrap());
         let limits = SearchLimits::default();
-        for (column, reason) in [(Some(first), "illegal move: 1"), (None, "chose no move")] {
+        for (choice, reason) in [
+            (Ok(first), "illegal move: 1"),
+            (
+                Err(PlayerError::GameOver),
+                "it said that the game is over, but it is not",
+            ),
+        ] {
             let mut player = None;
             let build = || -> Result<Box<dyn Player>, SpecError> {
-                Ok(Box::new(StubbornPlayer { column }))
+                Ok(Box::new(StubbornPlayer {
+                    choice: choice.clone(),
+                }))
             };
             let failed = choose_move(&mut player, build, &request, &limits);
             assert_eq!(failed, Err(PlayerError::Failed(reason.to_owned())));

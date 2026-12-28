@@ -131,15 +131,12 @@ impl Player for FailsLate {
         "fails"
     }
 
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        _limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
+    fn choose_move(&mut self, game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
         if game.moves().len() >= 2 {
             return Err(PlayerError::Failed("out of ideas".to_owned()));
         }
-        Ok(game.position().legal_moves().next())
+        let mut legal = game.position().legal_moves();
+        legal.next().ok_or(PlayerError::GameOver)
     }
 }
 

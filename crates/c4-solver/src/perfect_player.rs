@@ -68,14 +68,10 @@ impl Player for PerfectPlayer {
         self.stop = stop;
     }
 
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        _limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
+    fn choose_move(&mut self, game: &Game, _limits: &SearchLimits) -> Result<Column, PlayerError> {
         let position = game.position();
         if position.is_over() {
-            return Ok(None);
+            return Err(PlayerError::GameOver);
         }
         let mut best = obvious_moves(position);
         if best.is_empty() {
@@ -87,7 +83,8 @@ impl Player for PerfectPlayer {
                 .filter(|column| scores[column.index()].as_ref() == highest)
                 .collect();
         }
-        Ok(best.into_iter().choose(&mut self.rng))
+        let column = best.into_iter().choose(&mut self.rng);
+        Ok(column.expect("an unfinished position has a best move"))
     }
 }
 
@@ -103,11 +100,11 @@ mod tests {
         let moves = moves.chars().map(|m| m.to_string().parse().unwrap());
         let game = Game::from_moves(moves).unwrap();
         let chosen: BTreeSet<String> = (0..20)
-            .filter_map(|seed| {
+            .map(|seed| {
                 PerfectPlayer::new(seed)
                     .choose_move(&game, &SearchLimits::default())
                     .unwrap()
-                    .map(|column| column.to_string())
+                    .to_string()
             })
             .collect();
         chosen.into_iter().collect()
@@ -126,7 +123,10 @@ mod tests {
     }
 
     #[test]
-    fn perfect_returns_none_when_the_game_is_over() {
-        assert_eq!(choices("1212121"), "");
+    fn perfect_has_no_move_when_the_game_is_over() {
+        let moves = "1212121".chars().map(|m| m.to_string().parse().unwrap());
+        let game = Game::from_moves(moves).unwrap();
+        let column = PerfectPlayer::new(0).choose_move(&game, &SearchLimits::default());
+        assert_eq!(column, Err(PlayerError::GameOver));
     }
 }

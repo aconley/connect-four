@@ -16,8 +16,8 @@ use c4_protocol::{Command, PROTOCOL_VERSION, Reply};
 /// Blank lines are ignored without a reply. A `choose` needs a successful
 /// `new-game` before it, and does not play the move it chooses. If the player
 /// resigns, `choose` answers `resign`. If the player fails, or misbehaves by
-/// choosing an illegal move or no move while the game goes on, the reply is
-/// `error` with the reason.
+/// choosing an illegal move or saying that the game is over while it goes on,
+/// the reply is `error` with the reason.
 ///
 /// Errors returned are I/O errors on `input` or `output`; mistakes by the
 /// controller get `error` replies instead.
@@ -73,12 +73,12 @@ fn choose<P: Player + ?Sized>(player: &mut P, game: &Game, limits: &SearchLimits
         return error("the game is over");
     }
     match player.choose_move(game, limits) {
-        Ok(Some(column)) if game.position().is_legal(column) => Reply::Move { column },
+        Ok(column) if game.position().is_legal(column) => Reply::Move { column },
         Err(PlayerError::Resigned) => Reply::Resign {},
         // The rest are player bugs or breakdowns.
-        Ok(Some(column)) => error(format!("chose illegal move {column}")),
-        Ok(None) => error("chose no move although the game is not over"),
+        Ok(column) => error(format!("chose illegal move {column}")),
         Err(PlayerError::Failed(reason)) => error(reason),
+        Err(PlayerError::GameOver) => error("said that the game is over, but it is not"),
     }
 }
 
@@ -169,7 +169,7 @@ mod tests {
     /// always returns `choice`.
     struct MisbehavingPlayer {
         new_game_failures: usize,
-        choice: Result<Option<Column>, PlayerError>,
+        choice: Result<Column, PlayerError>,
     }
 
     impl Player for MisbehavingPlayer {
@@ -189,14 +189,14 @@ mod tests {
             &mut self,
             _game: &Game,
             _limits: &SearchLimits,
-        ) -> Result<Option<Column>, PlayerError> {
+        ) -> Result<Column, PlayerError> {
             self.choice.clone()
         }
     }
 
     /// What a player that always chooses `choice` answers to `choose` in the
     /// game after `moves`.
-    fn answer(choice: Result<Option<Column>, PlayerError>, moves: &str) -> String {
+    fn answer(choice: Result<Column, PlayerError>, moves: &str) -> String {
         let mut player = MisbehavingPlayer {
             new_game_failures: 0,
             choice,
@@ -223,16 +223,16 @@ mod tests {
     fn an_illegal_choice_is_a_player_failure() {
         let one = "1".parse().unwrap();
         assert_eq!(
-            answer(Ok(Some(one)), r#""1","1","1","1","1","1""#),
+            answer(Ok(one), r#""1","1","1","1","1","1""#),
             error_line("chose illegal move 1")
         );
     }
 
     #[test]
-    fn no_choice_while_the_game_goes_on_is_a_player_failure() {
+    fn saying_that_the_game_is_over_while_it_goes_on_is_a_player_failure() {
         assert_eq!(
-            answer(Ok(None), ""),
-            error_line("chose no move although the game is not over")
+            answer(Err(PlayerError::GameOver), ""),
+            error_line("said that the game is over, but it is not")
         );
     }
 
@@ -240,7 +240,7 @@ mod tests {
     fn choose_needs_a_successful_new_game() {
         let mut player = MisbehavingPlayer {
             new_game_failures: 1,
-            choice: Ok(Column::from_index(0)),
+            choice: Ok("1".parse().unwrap()),
         };
         let choose = r#"{"command":"choose","moves":[]}"#;
         let replies = session(&mut player, &[choose, NEW_GAME, choose, NEW_GAME, choose]);

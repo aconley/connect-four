@@ -133,13 +133,12 @@ impl Player for AlphaBetaPlayer {
         Ok(())
     }
 
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
+    fn choose_move(&mut self, game: &Game, limits: &SearchLimits) -> Result<Column, PlayerError> {
         let position = game.position();
-        Ok((!position.is_over()).then(|| self.best_column(position, limits)))
+        if position.is_over() {
+            return Err(PlayerError::GameOver);
+        }
+        Ok(self.best_column(position, limits))
     }
 }
 
@@ -183,9 +182,8 @@ mod tests {
         Game::from_moves(moves).unwrap()
     }
 
-    fn choose(player: &mut dyn Player, game: &Game, limits: &SearchLimits) -> Option<String> {
-        let column = player.choose_move(game, limits).unwrap();
-        column.map(|column| column.to_string())
+    fn choose(player: &mut dyn Player, game: &Game, limits: &SearchLimits) -> String {
+        player.choose_move(game, limits).unwrap().to_string()
     }
 
     /// Plays `game` to its end.
@@ -200,7 +198,7 @@ mod tests {
                 Side::First => &mut *first,
                 Side::Second => &mut *second,
             };
-            let column = player.choose_move(&game, limits).unwrap().unwrap();
+            let column = player.choose_move(&game, limits).unwrap();
             game.play(column).unwrap();
         }
         game
@@ -219,7 +217,7 @@ mod tests {
                 // Four random moves, which is too few to end a game.
                 let mut opening = Game::new();
                 for _ in 0..4 {
-                    let column = opener.choose_move(&opening, &limits).unwrap().unwrap();
+                    let column = opener.choose_move(&opening, &limits).unwrap();
                     opening.play(column).unwrap();
                 }
                 for side in [Side::First, Side::Second] {
@@ -245,7 +243,7 @@ mod tests {
         for lookahead in LOOKAHEADS {
             let mut player = player(lookahead, 0);
             let column = choose(&mut player, &game("121212"), &SearchLimits::default());
-            assert_eq!(column.as_deref(), Some("1"), "{lookahead:?}");
+            assert_eq!(column, "1", "{lookahead:?}");
         }
     }
 
@@ -256,7 +254,7 @@ mod tests {
             for seed in 0..5 {
                 let mut player = player(lookahead, seed);
                 let column = choose(&mut player, &game("12121"), &depth_limit(8));
-                assert_eq!(column.as_deref(), Some("1"), "{lookahead:?}");
+                assert_eq!(column, "1", "{lookahead:?}");
             }
         }
     }
@@ -265,13 +263,12 @@ mod tests {
     fn the_time_limit_is_kept() {
         let mut player = player(Lookahead::Unlimited, 0);
         let start = Instant::now();
-        let column = choose(
+        choose(
             &mut player,
             &Game::new(),
             &time_limit(Duration::from_millis(50)),
         );
         let elapsed = start.elapsed();
-        assert!(column.is_some());
         assert!(elapsed >= Duration::from_millis(40), "{elapsed:?}");
         assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
     }
@@ -281,7 +278,7 @@ mod tests {
         for lookahead in LOOKAHEADS {
             let mut player = player(lookahead, 0);
             let limits = time_limit(Duration::ZERO);
-            assert!(choose(&mut player, &Game::new(), &limits).is_some());
+            choose(&mut player, &Game::new(), &limits);
         }
     }
 
@@ -292,7 +289,7 @@ mod tests {
             move_time: Some(Duration::MAX),
             depth: Some(4),
         };
-        assert!(choose(&mut player, &Game::new(), &limits).is_some());
+        choose(&mut player, &Game::new(), &limits);
     }
 
     #[test]
@@ -332,7 +329,7 @@ mod tests {
         // mirror images.
         let first_move = |seed| {
             let mut player = player(Lookahead::Plies(5), seed);
-            choose(&mut player, &game("44"), &depth_limit(3)).unwrap()
+            choose(&mut player, &game("44"), &depth_limit(3))
         };
         assert_eq!(first_move(3), first_move(3));
         let chosen: BTreeSet<String> = (0..20).map(first_move).collect();
@@ -358,8 +355,8 @@ mod tests {
     fn a_finished_game_has_no_move() {
         for lookahead in LOOKAHEADS {
             let mut player = player(lookahead, 0);
-            let limits = SearchLimits::default();
-            assert_eq!(choose(&mut player, &game("1212121"), &limits), None);
+            let column = player.choose_move(&game("1212121"), &SearchLimits::default());
+            assert_eq!(column, Err(PlayerError::GameOver), "{lookahead:?}");
         }
     }
 }

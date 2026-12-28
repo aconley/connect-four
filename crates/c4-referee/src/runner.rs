@@ -14,8 +14,8 @@ pub enum Termination {
     Resigned,
     /// A side played an illegal move and lost.
     IllegalMove,
-    /// A side's player failed (crashed, timed out, sent garbage, or chose no
-    /// move while the game was going on) and lost.
+    /// A side's player failed (crashed, timed out, sent garbage, or said that
+    /// the game was over while it was going on) and lost.
     PlayerFailure,
 }
 
@@ -53,8 +53,8 @@ pub struct GameRecord {
 /// returns the record. Both players are told `new_game` first.
 ///
 /// A side loses at once if its player resigns ([`Termination::Resigned`]),
-/// plays an illegal move ([`Termination::IllegalMove`]), or fails or returns
-/// no move while the game is going on ([`Termination::PlayerFailure`]).
+/// plays an illegal move ([`Termination::IllegalMove`]), or fails or says that
+/// the game is over while it is going on ([`Termination::PlayerFailure`]).
 pub fn play_game<'a>(
     first: &'a mut dyn Player,
     second: &'a mut dyn Player,
@@ -109,12 +109,7 @@ fn play_to_the_end(
         let when = format!("at move {}", game.moves().len() + 1);
         let column = players[side as usize]
             .choose_move(game, limits)
-            .map_err(|error| Forfeit::by_error(side, error, &when))?
-            .ok_or_else(|| Forfeit {
-                loser: side,
-                termination: Termination::PlayerFailure,
-                reason: format!("chose no move {when}, but the game is not over"),
-            })?;
+            .map_err(|error| Forfeit::by_error(side, error, &when))?;
         game.play(column).map_err(|_| Forfeit {
             loser: side,
             termination: Termination::IllegalMove,
@@ -138,6 +133,11 @@ impl Forfeit {
         let (termination, reason) = match error {
             PlayerError::Resigned => (Termination::Resigned, format!("resigned {when}")),
             PlayerError::Failed(reason) => (Termination::PlayerFailure, reason),
+            // Wrong, since players are only asked while the game goes on.
+            PlayerError::GameOver => (
+                Termination::PlayerFailure,
+                format!("said {when} that the game is over, but it is not"),
+            ),
         };
         Self {
             loser,

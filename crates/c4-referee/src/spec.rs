@@ -96,11 +96,7 @@ impl Player for SeededPlayer {
         self.player.stop_when(stop);
     }
 
-    fn choose_move(
-        &mut self,
-        game: &Game,
-        limits: &SearchLimits,
-    ) -> Result<Option<Column>, PlayerError> {
+    fn choose_move(&mut self, game: &Game, limits: &SearchLimits) -> Result<Column, PlayerError> {
         self.player.choose_move(game, limits)
     }
 }

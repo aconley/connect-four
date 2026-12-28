@@ -1,0 +1,54 @@
+[project]
+name = "c4-trainer"
+description = "Trains the neural net that plays Connect 4"
+version = "0.1.0"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.5",
+    # Also provides the library that runs the net in the Rust programs.
+    # The one for Linux can use an NVIDIA graphics card, and works without one too.
+    "onnxruntime>=1.32; sys_platform != 'linux'",
+    "onnxruntime-gpu[cuda,cudnn]>=1.32; sys_platform == 'linux'",
+    "pydantic>=2.14",
+    "torch>=2.15",
+    # PyTorch needs these two to export a net.
+    "onnx>=1.23",
+    "onnxscript>=0.7",
+]
+
+[dependency-groups]
+dev = ["mypy>=2.4", "pytest>=9.2", "ruff>=0.17"]
+# Only for `modal_app.py`, so not installed unless asked for.
+modal = ["modal>=1.7"]
+
+[tool.uv]
+# Older versions may not know the settings below.
+required-version = ">=0.11"
+# Run from this folder, and never built or installed as a package.
+package = false
+# Packages may not run code when they are installed.
+no-build = true
+# Only pick versions that have been public for a week: most malicious releases
+# are found and removed within days.
+exclude-newer = "7 days"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["B", "D", "E", "F", "I", "N", "UP"]
+# Tests say what they check in their names.
+per-file-ignores = { "tests/*" = ["D"] }
+pydocstyle.convention = "google"
+
+[tool.mypy]
+strict = true
+
+[[tool.mypy.overrides]]
+module = "onnxruntime"
+ignore_missing_imports = true

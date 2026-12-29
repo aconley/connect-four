@@ -23,7 +23,7 @@ use rand::Rng;
 
 use crate::gumbel_rule::GumbelRule;
 use crate::puct_rule::PuctRule;
-use crate::tree::{Leaf, ROOT, Tree};
+use crate::tree::{ROOT, Tree};
 use crate::{Evaluator, Judgment};
 
 /// Which rule a tree search follows. As text it is `puct` or `gumbel`.
@@ -74,7 +74,7 @@ pub fn search_position<E: Evaluator>(
     let mut search = TreeSearch::new(position, settings);
     while let Some(leaf) = search.next_leaf_before(deadline) {
         let judgments = judge(std::slice::from_ref(&leaf), evaluator)?;
-        search.expand(leaf, &judgments[0]);
+        search.expand(&judgments[0]);
     }
     Ok(search.result())
 }
@@ -94,7 +94,7 @@ pub fn search_positions<E: Evaluator>(
         .collect();
     loop {
         // The searches that are done have no more leaves.
-        let (waiting, leaves): (Vec<&mut TreeSearch>, Vec<Leaf>) = searches
+        let (waiting, leaves): (Vec<&mut TreeSearch>, Vec<Position>) = searches
             .iter_mut()
             .filter_map(|search| search.next_leaf().map(|leaf| (search, leaf)))
             .unzip();
@@ -102,19 +102,18 @@ pub fn search_positions<E: Evaluator>(
             return Ok(searches.iter().map(TreeSearch::result).collect());
         }
         let judgments = judge(&leaves, evaluator)?;
-        for ((search, leaf), judgment) in waiting.into_iter().zip(leaves).zip(&judgments) {
-            search.expand(leaf, judgment);
+        for (search, judgment) in waiting.into_iter().zip(&judgments) {
+            search.expand(judgment);
         }
     }
 }
 
-/// Lets `evaluator` judge the positions of `leaves`, all at once and in the same order.
+/// Lets `evaluator` judge `positions`, all at once and in the same order.
 pub(crate) fn judge<E: Evaluator>(
-    leaves: &[Leaf],
+    positions: &[Position],
     evaluator: &mut E,
 ) -> Result<Vec<Judgment>, E::Error> {
-    let positions: Vec<Position> = leaves.iter().map(|leaf| leaf.position).collect();
-    let judgments = evaluator.evaluate(&positions)?;
+    let judgments = evaluator.evaluate(positions)?;
     assert_eq!(judgments.len(), positions.len(), "a judgment for each");
     Ok(judgments)
 }
@@ -146,8 +145,8 @@ pub(crate) fn place_of_best(scores: impl Iterator<Item = (usize, f32)>) -> Optio
 
 /// A search for the best move in one position.
 ///
-/// The caller asks for a [`next_leaf`](Self::next_leaf), has it judged and gives it back to
-/// [`expand`](Self::expand), until there are no more.
+/// The caller asks for a [`next_leaf`](Self::next_leaf), has it judged and gives the judgment
+/// to [`expand`](Self::expand), until there are no more.
 pub(crate) struct TreeSearch {
     tree: Tree,
     rule: Box<dyn SelectionRule>,
@@ -192,13 +191,13 @@ impl TreeSearch {
 
     /// Runs simulations until one needs a position judged, and returns that, or `None` when
     /// the search is done.
-    pub(crate) fn next_leaf(&mut self) -> Option<Leaf> {
+    pub(crate) fn next_leaf(&mut self) -> Option<Position> {
         self.next_leaf_before(Deadline::Never)
     }
 
     /// Like [`next_leaf`](Self::next_leaf), but the search is also done once `deadline` has
     /// passed and it has looked at one move.
-    fn next_leaf_before(&mut self, deadline: Deadline) -> Option<Leaf> {
+    fn next_leaf_before(&mut self, deadline: Deadline) -> Option<Position> {
         while self.simulations_left > 0 {
             // The first simulation only judges the position itself. The second is the first
             // to look at a move, and without one there would be no result.
@@ -217,11 +216,11 @@ impl TreeSearch {
         None
     }
 
-    /// Completes the simulation that found `leaf`.
-    pub(crate) fn expand(&mut self, leaf: Leaf, judgment: &Judgment) {
-        let is_root = leaf.is_root();
-        self.tree.expand(leaf, judgment);
-        if is_root {
+    /// Completes the latest simulation with the judgment of the position that it found.
+    pub(crate) fn expand(&mut self, judgment: &Judgment) {
+        let is_first = self.tree.children(ROOT).is_empty();
+        self.tree.expand(judgment);
+        if is_first {
             self.rule.root_expanded(&mut self.tree);
         }
     }

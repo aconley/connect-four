@@ -217,8 +217,8 @@ mod tests {
         };
         // Judges the position, and then visits the first legal move, which is column 2.
         for _ in 0..2 {
-            let leaf = tree.find_leaf(|_, _| 0).unwrap();
-            tree.expand(leaf, &judgment);
+            tree.find_leaf(|_, _| 0).unwrap();
+            tree.expand(&judgment);
         }
         let result = PuctRule::new().result(&tree);
         assert_eq!(result.column.to_string(), "2");

@@ -32,7 +32,6 @@ use rand::seq::{IndexedRandom, IteratorRandom};
 use rand::{Rng, RngExt};
 
 use crate::Evaluator;
-use crate::tree::Leaf;
 use crate::tree_search::{SearchMethod, SearchSettings, TreeSearch, judge};
 
 /// How many moves of a game PUCT picks at random instead of playing the most visited one.
@@ -124,8 +123,8 @@ pub fn play_against_itself<E: Evaluator>(
             continue;
         }
         let judgments = judge(&leaves, evaluator)?;
-        for ((game, leaf), judgment) in games.iter_mut().zip(leaves).zip(&judgments) {
-            game.search.expand(leaf, judgment);
+        for (game, judgment) in games.iter_mut().zip(&judgments) {
+            game.search.expand(judgment);
         }
     }
 }
@@ -147,7 +146,7 @@ fn random_opening(most_moves: u32, rng: &mut impl Rng) -> Position {
 /// What a game needs to go on.
 enum NextStep {
     /// The search needs this position judged.
-    Judge(Leaf),
+    Judge(Position),
     /// Nothing, because the game is over.
     Finished(Outcome),
 }

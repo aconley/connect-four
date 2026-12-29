@@ -10,14 +10,22 @@ use crate::Judgment;
 /// The index of the node that stands for the position that the search started from.
 pub(crate) const ROOT: usize = 0;
 
+/// How many nodes a new tree has room for. A larger tree has to be copied to a larger place
+/// as it grows, and this saves the first few times.
+const FIRST_CAPACITY: usize = 256;
+
 /// A position in the tree, and the move that led to it. The root has no such move, and
 /// its `column` means nothing.
+///
+/// Most of the time of a search goes into reading nodes from memory, so they are kept small.
 pub(crate) struct Node {
     pub(crate) column: Column,
     /// How promising the evaluator found the move, as a probability.
     pub(crate) prior: f32,
-    /// The logarithm of `prior`.
-    pub(crate) log_prior: f32,
+    /// The evaluator's number for the move, before the softmax that makes a probability of it.
+    /// It is the logarithm of that probability plus a constant, which is the same for all
+    /// moves from a position.
+    pub(crate) policy_logit: f32,
     /// How many simulations went through this node.
     pub(crate) visits: u32,
     /// The sum of the values that those simulations found, for the side that made the
@@ -27,21 +35,24 @@ pub(crate) struct Node {
     /// The evaluator's value of the position, for the side to move there. 0 until it has
     /// judged it.
     pub(crate) judged_value: f32,
-    /// The indices of the positions after each legal move. Empty until the position has
-    /// been judged.
-    children: Range<usize>,
+    /// The index of the position after the leftmost legal move. The others follow it. Means
+    /// nothing until the position has been judged.
+    first_child: u32,
+    /// How many legal moves there are. 0 until the position has been judged.
+    child_count: u8,
 }
 
 impl Node {
-    fn new(column: Column, prior: f32, log_prior: f32) -> Self {
+    fn new(column: Column, prior: f32, policy_logit: f32) -> Self {
         Self {
             column,
             prior,
-            log_prior,
+            policy_logit,
             visits: 0,
             total_value: 0.0,
             judged_value: 0.0,
-            children: 0..0,
+            first_child: 0,
+            child_count: 0,
         }
     }
 
@@ -50,19 +61,12 @@ impl Node {
     pub(crate) fn average_value(&self) -> f32 {
         (self.total_value / f64::from(self.visits.max(1))) as f32
     }
-}
 
-/// A position that is new to the tree and has to be judged.
-pub(crate) struct Leaf {
-    pub(crate) position: Position,
-    /// The nodes from the root to this position, both included.
-    path: Vec<usize>,
-}
-
-impl Leaf {
-    /// Whether this is the position that the search started from.
-    pub(crate) fn is_root(&self) -> bool {
-        self.path == [ROOT]
+    /// The indices of the positions after each legal move. Empty until the position has been
+    /// judged.
+    fn children(&self) -> Range<usize> {
+        let first = self.first_child as usize;
+        first..first + usize::from(self.child_count)
     }
 }
 
@@ -72,15 +76,26 @@ pub(crate) struct Tree {
     /// All nodes, starting with the root. The children of a node are next to each other,
     /// in the order of their columns.
     nodes: Vec<Node>,
+    /// The nodes that the latest simulation went through, from the root on. Kept here, so
+    /// that not every simulation has to allocate memory for it.
+    path: Vec<usize>,
+    /// The position at the end of `path`.
+    leaf: Position,
 }
 
 impl Tree {
     /// A tree of only `root_position`, in which the game must not be over.
     pub(crate) fn new(root_position: Position) -> Self {
         let no_move = Column::all().next().expect("the board has columns");
+        let mut nodes = Vec::with_capacity(FIRST_CAPACITY);
+        nodes.push(Node::new(
+            no_move, /*prior=*/ 1.0, /*policy_logit=*/ 0.0,
+        ));
         Self {
             root_position,
-            nodes: vec![Node::new(no_move, 1.0, 0.0)],
+            nodes,
+            path: Vec::new(),
+            leaf: root_position,
         }
     }
 
@@ -91,12 +106,12 @@ impl Tree {
     /// The nodes after each legal move in the position of `parent`, from the left. Empty
     /// if that has not been judged.
     pub(crate) fn children(&self, parent: usize) -> &[Node] {
-        &self.nodes[self.nodes[parent].children.clone()]
+        &self.nodes[self.nodes[parent].children()]
     }
 
     /// The same as [`children`](Self::children), to change them.
     pub(crate) fn children_mut(&mut self, parent: usize) -> &mut [Node] {
-        let children = self.nodes[parent].children.clone();
+        let children = self.nodes[parent].children();
         &mut self.nodes[children]
     }
 
@@ -109,53 +124,58 @@ impl Tree {
     pub(crate) fn find_leaf(
         &mut self,
         choose_child: impl Fn(&Self, usize) -> usize,
-    ) -> Option<Leaf> {
+    ) -> Option<Position> {
         let mut position = self.root_position;
-        let mut path = vec![ROOT];
+        self.path.clear();
+        self.path.push(ROOT);
         let mut node = ROOT;
-        while !self.nodes[node].children.is_empty() {
-            node = self.nodes[node].children.start + choose_child(self, node);
+        while self.nodes[node].child_count > 0 {
+            node = self.nodes[node].first_child as usize + choose_child(self, node);
             position = position.after(self.nodes[node].column);
-            path.push(node);
+            self.path.push(node);
         }
         let Some(outcome) = position.outcome() else {
-            return Some(Leaf { position, path });
+            self.leaf = position;
+            return Some(position);
         };
         let value = match outcome {
             // Only the side that has just moved can have won.
             Outcome::Win(_) => 1.0,
             Outcome::Draw => 0.0,
         };
-        self.back_up(&path, value);
+        self.back_up(value);
         None
     }
 
-    /// Adds the moves from `leaf` to the tree, and completes the simulation.
-    pub(crate) fn expand(&mut self, leaf: Leaf, judgment: &Judgment) {
-        let columns: ArrayVec<Column, { Column::COUNT }> = leaf.position.legal_moves().collect();
+    /// Adds the moves from the position that [`find_leaf`](Self::find_leaf) has just returned
+    /// to the tree, and completes the simulation. `judgment` is that of the position.
+    pub(crate) fn expand(&mut self, judgment: &Judgment) {
+        let columns: ArrayVec<Column, { Column::COUNT }> = self.leaf.legal_moves().collect();
         let logits: ArrayVec<f32, { Column::COUNT }> = columns
             .iter()
             .map(|column| judgment.policy_logits[column.index()])
             .collect();
-        let priors = log_softmax(&logits);
+        let priors = softmax(&logits);
 
-        let first = self.nodes.len();
-        let children = columns.iter().zip(&priors);
+        let first_child = u32::try_from(self.nodes.len()).expect("no tree gets that large");
+        let children = columns.iter().zip(priors).zip(logits);
         self.nodes
-            .extend(children.map(|(&column, &log)| Node::new(column, log.exp(), log)));
-        let node = leaf.path[leaf.path.len() - 1];
-        self.nodes[node].children = first..self.nodes.len();
+            .extend(children.map(|((&column, prior), logit)| Node::new(column, prior, logit)));
+        let node = self.path[self.path.len() - 1];
+        debug_assert_eq!(self.nodes[node].child_count, 0, "it is new to the tree");
+        self.nodes[node].first_child = first_child;
+        self.nodes[node].child_count = columns.len() as u8;
         self.nodes[node].judged_value = judgment.value;
         // The judgment is for the side to move, and a node's value is for the side that
         // moved there.
-        self.back_up(&leaf.path, -judgment.value);
+        self.back_up(-judgment.value);
     }
 
-    /// Counts a simulation at every node of `path`. `value` is for the side that made the
+    /// Counts a simulation at every node of its path. `value` is for the side that made the
     /// last move of the path.
-    fn back_up(&mut self, path: &[usize], value: f32) {
+    fn back_up(&mut self, value: f32) {
         let mut value = value;
-        for &node in path.iter().rev() {
+        for &node in self.path.iter().rev() {
             self.nodes[node].visits += 1;
             self.nodes[node].total_value += f64::from(value);
             // The move before was made by the other side.
@@ -164,15 +184,17 @@ impl Tree {
     }
 }
 
-/// The logarithms of the probabilities that a softmax makes of `logits`.
-pub(crate) fn log_softmax(logits: &[f32]) -> ArrayVec<f32, { Column::COUNT }> {
+/// Probabilities that add up to 1, in proportion to the exponentials of `logits`.
+pub(crate) fn softmax(logits: &[f32]) -> ArrayVec<f32, { Column::COUNT }> {
     // Without the highest one, the exponential of a large logit could be infinite.
     let highest = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let sum: f32 = logits.iter().map(|logit| (logit - highest).exp()).sum();
-    logits
-        .iter()
-        .map(|logit| logit - highest - sum.ln())
-        .collect()
+    let mut shares: ArrayVec<f32, { Column::COUNT }> =
+        logits.iter().map(|logit| (logit - highest).exp()).collect();
+    let sum: f32 = shares.iter().sum();
+    for share in &mut shares {
+        *share /= sum;
+    }
+    shares
 }
 
 #[cfg(test)]
@@ -194,12 +216,12 @@ pub(crate) mod test_trees {
     /// so on.
     pub(crate) fn tree_of(priors: [f32; 7], judged_value: f32, visited: &[(usize, f32)]) -> Tree {
         let mut tree = Tree::new(Position::new());
-        let leaf = tree.find_leaf(|_, _| unreachable!()).unwrap();
+        tree.find_leaf(|_, _| unreachable!()).unwrap();
         let judgment = Judgment {
             policy_logits: priors.map(f32::ln),
             value: judged_value,
         };
-        tree.expand(leaf, &judgment);
+        tree.expand(&judgment);
         for &(place, value) in visited {
             let leaf = tree.find_leaf(|tree, parent| match parent {
                 ROOT => place,
@@ -211,12 +233,12 @@ pub(crate) mod test_trees {
             let leaf = leaf.unwrap();
             let judgment = Judgment {
                 policy_logits: [0.0; Column::COUNT],
-                value: match leaf.position.to_move() {
+                value: match leaf.to_move() {
                     Side::First => value,
                     Side::Second => -value,
                 },
             };
-            tree.expand(leaf, &judgment);
+            tree.expand(&judgment);
         }
         tree
     }
@@ -232,23 +254,29 @@ mod tests {
     fn a_softmax_keeps_the_ratios_and_adds_up_to_one() {
         // e^0 : e^ln(3) is 1 : 3, wherever the logits start.
         for start in [0.0, 1000.0, -1000.0] {
-            let logs = log_softmax(&[start, start + 3_f32.ln()]);
-            assert!((logs[0].exp() - 0.25).abs() < 1e-4, "{logs:?}");
-            assert!((logs[1].exp() - 0.75).abs() < 1e-4, "{logs:?}");
+            let shares = softmax(&[start, start + 3_f32.ln()]);
+            assert!((shares[0] - 0.25).abs() < 1e-4, "{shares:?}");
+            assert!((shares[1] - 0.75).abs() < 1e-4, "{shares:?}");
         }
+    }
+
+    #[test]
+    fn a_node_takes_32_bytes() {
+        // A larger node makes the search slower.
+        assert_eq!(size_of::<Node>(), 32);
     }
 
     #[test]
     fn full_columns_get_no_child_and_no_share_of_the_prior() {
         let mut tree = Tree::new(position("111111"));
-        let leaf = tree.find_leaf(|_, _| unreachable!()).unwrap();
+        tree.find_leaf(|_, _| unreachable!()).unwrap();
         let mut policy_logits = [0.0; Column::COUNT];
         policy_logits[0] = 100.0;
         let judgment = Judgment {
             policy_logits,
             value: 0.0,
         };
-        tree.expand(leaf, &judgment);
+        tree.expand(&judgment);
         let children = tree.children(ROOT);
         assert_eq!(children.len(), 6);
         for (child, name) in children.iter().zip(["2", "3", "4", "5", "6", "7"]) {
@@ -261,13 +289,13 @@ mod tests {
     fn a_value_changes_its_sign_on_the_way_to_the_root() {
         let mut tree = Tree::new(Position::new());
         for value in [0.0, 0.5] {
-            let leaf = tree.find_leaf(|_, _| 3).unwrap();
+            tree.find_leaf(|_, _| 3).unwrap();
             let policy_logits = [0.0; Column::COUNT];
             let judgment = Judgment {
                 policy_logits,
                 value,
             };
-            tree.expand(leaf, &judgment);
+            tree.expand(&judgment);
         }
         // After the move into column 4, the opponent stands well there.
         assert_eq!(tree.children(ROOT)[3].average_value(), -0.5);

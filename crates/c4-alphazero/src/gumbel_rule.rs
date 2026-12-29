@@ -28,6 +28,9 @@
 //! noise  +  log(prior)  +  value bonus
 //! ```
 //!
+//! The code uses the net's own number for the move instead of `log(prior)`. It differs by the
+//! same amount for all moves from a position, which changes neither their order nor a softmax.
+//!
 //! The noise is random in self-play, and 0 when we want the best move. It has a *Gumbel*
 //! distribution, which gives the search its name and has a special property: the move with
 //! the highest `noise + log(prior)` is a random move with exactly the prior as its
@@ -64,7 +67,7 @@ use c4_core::Column;
 use rand::Rng;
 use rand_distr::{Distribution, Gumbel};
 
-use crate::tree::{Node, ROOT, Tree, log_softmax};
+use crate::tree::{Node, ROOT, Tree, softmax};
 use crate::tree_search::{SearchResult, SelectionRule, place_of_best};
 
 /// The value bonus of the best move is this many times the most visits of a move, after
@@ -119,7 +122,7 @@ impl GumbelRule {
             .filter(|(_, (child, _))| child.visits == visits);
         let scores = still_in.map(|(place, (child, bonus))| {
             let noise = self.noise[child.column.index()];
-            (place, noise + child.log_prior + bonus)
+            (place, noise + child.policy_logit + bonus)
         });
         place_of_best(scores).expect("some move has this many visits")
     }
@@ -187,13 +190,9 @@ fn improved_policy(tree: &Tree, parent: usize) -> MoveNumbers {
         .children(parent)
         .iter()
         .zip(value_bonuses(tree, parent))
-        .map(|(child, bonus)| child.log_prior + bonus)
+        .map(|(child, bonus)| child.policy_logit + bonus)
         .collect();
-    let mut policy = log_softmax(&logits);
-    for number in &mut policy {
-        *number = number.exp();
-    }
-    policy
+    softmax(&logits)
 }
 
 /// The value bonus of each move from `parent`. See the [module documentation](self).

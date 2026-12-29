@@ -1,0 +1,5 @@
+# Like the defaults, but with only 16 simulations a move in self-play, to find out how little
+# search is enough to learn from. To compare with `little-search-gumbel`. For 200 rounds.
+
+[self_play]
+simulations = 16

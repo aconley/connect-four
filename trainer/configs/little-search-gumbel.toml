@@ -1,0 +1,6 @@
+# Like `little-search-puct`, but with Gumbel search, which is made to learn from few
+# simulations. For 200 rounds.
+
+[self_play]
+method = "gumbel"
+simulations = 16

@@ -173,6 +173,20 @@ uv run --directory trainer --group modal modal run --detach modal_app.py::train 
 
 That took 20 minutes there, and made a net that gives nothing away in 95.8% of the graded positions by itself, and in 98.8% with 100 simulations. It hardly got better after round 100. The files in `trainer/configs/` have other settings to compare with, such as `--name lower-rate --config configs/lower-rate.toml`. Runs with different names can go on at the same time.
 
+Such runs compared how much search self-play needs. The table shows how often the nets give nothing away, on average over rounds 141 to 200:
+
+| Settings | Search in self-play | Games per round | Net alone | With 100 simulations | Minutes |
+| --- | --- | --- | --- | --- | --- |
+| the defaults | PUCT, 100 simulations | 1,000 | 95.4% | 98.7% | 20, on a faster card |
+| `lower-rate` | PUCT, 100 | 1,000 | 95.5% | 98.6% | 45 |
+| `more-search` | PUCT, 400 | 1,000 | 95.7% | 99.1% | 154 |
+| `gumbel` | Gumbel, 100 | 1,000 | 96.1% | 98.9% | 63 |
+| `little-search-puct` | PUCT, 16 | 1,000 | 93.2% | 97.8% | 14 |
+| `little-search-gumbel` | Gumbel, 16 | 1,000 | 96.0% | 98.6% | 22 |
+| `more-games` | Gumbel, 16 | 4,000 | 97.4% | 99.3% | 70 |
+
+In `lower-rate` and `more-search`, the learning rate also falls after round 100. With Gumbel search, 16 simulations teach a net about as much as 100. Four times as many games, which also means four times as much training in each round, then helped more than four times as much search. Each of these is a single run, so small differences may be chance.
+
 This copies the run to `trainer/runs/first`, also while it is still going:
 
 ```sh

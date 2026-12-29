@@ -1,0 +1,9 @@
+# Like `little-search-gumbel`, but with four times as many games in each round. Little search
+# makes games cheap, so this spends the time on more positions instead of deeper searches.
+# For 200 rounds.
+
+[self_play]
+method = "gumbel"
+simulations = 16
+games = 4000
+parallel_games = 2000

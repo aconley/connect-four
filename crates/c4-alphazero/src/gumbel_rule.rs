@@ -152,6 +152,7 @@ impl SelectionRule for GumbelRule {
         SearchResult {
             column: children[best].column,
             policy,
+            value: children[best].average_value(),
         }
     }
 }

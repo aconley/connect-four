@@ -83,13 +83,22 @@ export function describeEvaluation(evaluation: Evaluation): {
   short: string;
   words: string;
 } {
-  if (evaluation.kind === "certain") return describe(evaluation);
-  const { score, depth } = evaluation;
-  // With a minus sign, which is as wide as a plus.
-  const signed = score > 0 ? `+${score}` : String(score).replace("-", "\u2212");
-  const moves = depth === 1 ? "move" : "moves";
-  return {
-    short: `${signed}/${depth}`,
-    words: `estimated at ${signed}, looking ${depth} ${moves} ahead`,
-  };
+  switch (evaluation.kind) {
+    case "certain":
+      return describe(evaluation);
+    case "estimate": {
+      const { score, depth } = evaluation;
+      // With a minus sign, which is as wide as a plus.
+      const signed = score > 0 ? `+${score}` : String(score).replace("-", "\u2212");
+      const moves = depth === 1 ? "move" : "moves";
+      return {
+        short: `${signed}/${depth}`,
+        words: `estimated at ${signed}, looking ${depth} ${moves} ahead`,
+      };
+    }
+    case "expected_score": {
+      const short = `${evaluation.percent}%`;
+      return { short, words: `expects a score of ${short}` };
+    }
+  }
 }

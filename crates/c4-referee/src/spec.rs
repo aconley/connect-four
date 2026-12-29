@@ -16,11 +16,14 @@ pub enum SpecError {
     /// Nothing follows `cmd:`.
     #[error("`cmd:` needs a command")]
     MissingCommand,
+    /// The name in front of `=cmd:` is empty or has a colon. Holds the name.
+    #[error("invalid name {0:?} before `=cmd:`: it can't be empty or have a colon in it")]
+    InvalidName(String),
     /// What follows the colon is not a seed. Holds the spec.
     #[error("invalid seed in {0:?}: expected a whole number from 0")]
     InvalidSeed(String),
     /// No built-in player has this name. Holds the spec.
-    #[error("unknown player {0:?}: expected {names} or cmd:<command>", names = BuiltInPlayer::all_names())]
+    #[error("unknown player {0:?}: expected {names} or [NAME=]cmd:<command>", names = BuiltInPlayer::all_names())]
     UnknownPlayer(String),
     /// The engine subprocess did not start or failed the handshake. Holds the
     /// reason.
@@ -34,12 +37,14 @@ pub enum SpecError {
 ///   without one, `default_seed` is used;
 /// - `cmd:<command line>`, an engine subprocess. The line is split
 ///   into words as a shell does it, so an argument with spaces
-///   or backslashes needs quotes.
+///   or backslashes needs quotes;
+/// - `<name>=cmd:<command line>`, the same under a name that fits in a table.
 ///
 /// A built-in player is named `kind:seed` with the seed it was actually given
 /// (`random` with a default seed of 9 is `random:9`), so that a log says which
 /// seed each player had. A game also depends on those before it, because the
-/// players go on drawing random numbers. A subprocess is named by its whole spec.
+/// players go on drawing random numbers. A subprocess without a name is named by its whole
+/// spec.
 ///
 /// `reply_timeout` applies to a subprocess only. It bounds the handshake and
 /// getting ready for a new game. A `choose` may take the move time plus
@@ -51,10 +56,18 @@ pub fn player_from_spec(
     default_seed: u64,
     reply_timeout: Duration,
 ) -> Result<Box<dyn Player>, SpecError> {
-    if let Some(line) = spec.strip_prefix("cmd:") {
+    // Without a name in front, a later `=cmd:` belongs to the command.
+    let command = spec
+        .strip_prefix("cmd:")
+        .map(|line| (spec, line))
+        .or_else(|| spec.split_once("=cmd:"));
+    if let Some((name, line)) = command {
+        if name.is_empty() || (name != spec && name.contains(':')) {
+            return Err(SpecError::InvalidName(name.to_owned()));
+        }
         let words = shlex::split(line).ok_or(SpecError::UnsplittableCommand)?;
         let (program, args) = words.split_first().ok_or(SpecError::MissingCommand)?;
-        let player = SubprocessPlayer::spawn(spec.to_owned(), program, args, reply_timeout)
+        let player = SubprocessPlayer::spawn(name.to_owned(), program, args, reply_timeout)
             .map_err(SpecError::Engine)?;
         return Ok(Box::new(player));
     }
@@ -148,8 +161,18 @@ mod tests {
             "cmd:",
             "cmd:   ",
             "cmd:'open",
+            "mine=cmd:",
+            "mine=random",
         ] {
             assert!(player_from_spec(spec, 0, TIMEOUT).is_err(), "{spec:?}");
+        }
+    }
+
+    #[test]
+    fn a_bad_name_for_a_command_is_reported_as_such() {
+        for spec in ["=cmd:true", "my:net=cmd:true"] {
+            let error = player_from_spec(spec, 0, TIMEOUT).err().unwrap();
+            assert!(matches!(error, SpecError::InvalidName(_)), "{error}");
         }
     }
 
@@ -158,7 +181,7 @@ mod tests {
         let error = player_from_spec("chess", 0, TIMEOUT).err().unwrap();
         assert_eq!(
             error.to_string(),
-            r#"unknown player "chess": expected easy, medium, hard, perfect, greedy, random or cmd:<command>"#
+            r#"unknown player "chess": expected easy, medium, hard, perfect, greedy, random or [NAME=]cmd:<command>"#
         );
     }
 }

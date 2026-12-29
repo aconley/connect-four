@@ -61,7 +61,8 @@ export function GameView({
         <p className="hint">
           W4: the engine is certain to win with its 4th piece, counting this move. L7: it
           loses to the opponent's 7th. D: draw. +35/14: an estimate, higher being better
-          for the engine, after looking 14 moves ahead. Some engines do not say.
+          for the engine, after looking 14 moves ahead. 72%: the score that it expects,
+          where a win counts 100%, a draw 50% and a loss nothing. Some engines do not say.
         </p>
       )}
     </section>

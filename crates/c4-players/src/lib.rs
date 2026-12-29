@@ -5,13 +5,15 @@
 //! stronger searching players implement the same trait. With its move, a player may
 //! say what it thinks of the position: an [`Evaluation`].
 
+mod deadline;
 mod evaluation;
 mod game;
 mod greedy;
 mod player;
 mod random;
 
-pub use evaluation::{ChosenMove, Evaluation, ForcedResult};
+pub use deadline::Deadline;
+pub use evaluation::{ChosenMove, Evaluation, ForcedResult, Percent, PercentTooHigh};
 pub use game::Game;
 pub use greedy::GreedyPlayer;
 pub use player::{Player, PlayerError, SearchLimits};

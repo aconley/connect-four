@@ -258,3 +258,14 @@ fn an_engine_that_sends_an_extra_line_fails() {
     assert_fails_with(choice, "extra line");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_name_in_front_of_a_command_is_the_players_name() {
+    let (dir, spec) = script_engine("named", SAY_HELLO);
+    // Without a name in front, a later `=cmd:` belongs to the command.
+    let unnamed = format!("{spec} --x=cmd:y");
+    assert_eq!(player(&unnamed, 0).name(), unnamed);
+    assert_eq!(player(&format!("mine={unnamed}"), 0).name(), "mine");
+    let _ = std::fs::remove_dir_all(dir);
+}

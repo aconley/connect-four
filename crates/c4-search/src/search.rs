@@ -55,10 +55,9 @@
 //! The table also saves work within a step, because many orders of moves lead to
 //! the same position. Mirror images share one entry.
 
-use std::time::Instant;
-
 use arrayvec::ArrayVec;
 use c4_core::{Bitboard, Cell, Column, Outcome, Position, ThreatCheck};
+use c4_players::Deadline;
 
 use crate::heuristic::Heuristic;
 use crate::transposition_table::{Bound, Entry, TranspositionTable};
@@ -84,7 +83,7 @@ pub(crate) struct Searcher<H> {
     /// How many positions all searches so far have tried moves in.
     nodes: u64,
     /// When the search in progress has to stop.
-    deadline: Option<Instant>,
+    deadline: Deadline,
 }
 
 /// How often to look at the clock, in nodes. This many take well under a
@@ -99,7 +98,7 @@ impl<H: Heuristic> Searcher<H> {
             heuristic,
             table: TranspositionTable::new(log2_table_len),
             nodes: 0,
-            deadline: None,
+            deadline: Deadline::Never,
         }
     }
 
@@ -123,7 +122,7 @@ impl<H: Heuristic> Searcher<H> {
         position: &Position,
         columns: &[Column],
         depth: u8,
-        deadline: Option<Instant>,
+        deadline: Deadline,
     ) -> Result<BestMove, OutOfTime> {
         self.deadline = deadline;
         let mut best: Option<BestMove> = None;
@@ -179,11 +178,7 @@ impl<H: Heuristic> Searcher<H> {
             return Ok(entry.value);
         }
         self.nodes += 1;
-        if self.nodes.is_multiple_of(NODES_PER_CLOCK_CHECK)
-            && self
-                .deadline
-                .is_some_and(|deadline| Instant::now() >= deadline)
-        {
+        if self.nodes.is_multiple_of(NODES_PER_CLOCK_CHECK) && self.deadline.has_passed() {
             return Err(OutOfTime);
         }
 
@@ -263,7 +258,7 @@ fn promising_first(
 #[cfg(test)]
 mod tests {
     use std::hash::{DefaultHasher, Hash, Hasher};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use proptest::prelude::*;
 
@@ -298,7 +293,9 @@ mod tests {
     fn search(position: &Position, depth: u8, heuristic: impl Heuristic) -> BestMove {
         let mut searcher = Searcher::new(heuristic, LOG2_TABLE_LEN);
         let columns = legal_columns(position);
-        searcher.search(position, &columns, depth, None).unwrap()
+        searcher
+            .search(position, &columns, depth, Deadline::Never)
+            .unwrap()
     }
 
     /// The value of `position` by the definition of minimax: without a window or a
@@ -348,14 +345,14 @@ mod tests {
             let expected = minimax(&position, Cell::COUNT as u8, &MadeUp { seed });
             let columns = legal_columns(&position);
             for depth in 1..=(Cell::COUNT - position.piece_count()) as u8 {
-                let best = searcher.search(&position, &columns, depth, None).unwrap();
+                let best = searcher.search(&position, &columns, depth, Deadline::Never).unwrap();
                 // A win or loss that is found early is already right.
                 if best.value.is_decided() {
                     prop_assert_eq!(best.value, expected);
                 }
             }
             let depth = (Cell::COUNT - position.piece_count()) as u8;
-            let last = searcher.search(&position, &columns, depth, None).unwrap();
+            let last = searcher.search(&position, &columns, depth, Deadline::Never).unwrap();
             prop_assert_eq!(last.value, expected);
         }
     }
@@ -370,7 +367,9 @@ mod tests {
                 .map(|name| name.to_string().parse().unwrap())
                 .collect();
             let mut searcher = Searcher::new(ThreatsAndLines, LOG2_TABLE_LEN);
-            let best = searcher.search(&position, &columns, 5, None).unwrap();
+            let best = searcher
+                .search(&position, &columns, 5, Deadline::Never)
+                .unwrap();
             best.column.to_string()
         };
         assert_eq!(best("35"), "3");
@@ -391,11 +390,13 @@ mod tests {
         let columns = legal_columns(&position);
         let mut searcher = Searcher::new(ThreatsAndLines, LOG2_TABLE_LEN);
         let start = Instant::now();
-        let result = searcher.search(&position, &columns, Cell::COUNT as u8, Some(start));
+        let result = searcher.search(&position, &columns, Cell::COUNT as u8, Deadline::At(start));
         assert_eq!(result, Err(OutOfTime));
         assert!(start.elapsed() < Duration::from_secs(1));
         // What it did in the meantime does not make a later search wrong.
-        let best = searcher.search(&position, &columns, 5, None).unwrap();
+        let best = searcher
+            .search(&position, &columns, 5, Deadline::Never)
+            .unwrap();
         assert_eq!(best.value, minimax(&position, 5, &ThreatsAndLines));
     }
 
@@ -408,7 +409,9 @@ mod tests {
         let position = position("4415562");
         let columns = legal_columns(&position);
         for depth in 1..=15 {
-            searcher.search(&position, &columns, depth, None).unwrap();
+            searcher
+                .search(&position, &columns, depth, Deadline::Never)
+                .unwrap();
         }
         let nodes = searcher.nodes;
         assert!(nodes < 90_000, "{nodes} nodes");

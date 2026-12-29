@@ -18,11 +18,12 @@
 use std::num::NonZeroU32;
 
 use c4_core::{Column, Position};
+use c4_players::Deadline;
 use rand::Rng;
 
 use crate::gumbel_rule::GumbelRule;
 use crate::puct_rule::PuctRule;
-use crate::tree::{Leaf, Tree};
+use crate::tree::{Leaf, ROOT, Tree};
 use crate::{Evaluator, Judgment};
 
 /// Which rule a tree search follows. As text it is `puct` or `gumbel`.
@@ -52,6 +53,30 @@ pub struct SearchResult {
     /// The policy that the net should have given: a probability for each move, column by
     /// column from the left. 0 for full columns.
     pub policy: [f32; Column::COUNT],
+    /// How the game will probably end after the move, for the side that makes it, from -1
+    /// for a sure loss to 1 for a sure win: the average of what the simulations found.
+    pub value: f32,
+}
+
+/// Finds the best move in `position`, in which the game must not be over. Fails if the
+/// evaluator does.
+///
+/// It looks at the clock before every simulation, and ends the search early once `deadline`
+/// has passed, but not before it has looked at one move, so that there is a result. Gumbel
+/// search plans ahead how to use its simulations, so ending it early makes it worse than a
+/// search with fewer; PUCT doesn't mind.
+pub fn search_position<E: Evaluator>(
+    position: Position,
+    settings: &SearchSettings,
+    evaluator: &mut E,
+    deadline: Deadline,
+) -> Result<SearchResult, E::Error> {
+    let mut search = TreeSearch::new(position, settings);
+    while let Some(leaf) = search.next_leaf_before(deadline) {
+        let judgments = judge(std::slice::from_ref(&leaf), evaluator)?;
+        search.expand(leaf, &judgments[0]);
+    }
+    Ok(search.result())
 }
 
 /// Finds the best move in each of `positions`, in which the game must not be over, and
@@ -168,7 +193,18 @@ impl TreeSearch {
     /// Runs simulations until one needs a position judged, and returns that, or `None` when
     /// the search is done.
     pub(crate) fn next_leaf(&mut self) -> Option<Leaf> {
+        self.next_leaf_before(Deadline::Never)
+    }
+
+    /// Like [`next_leaf`](Self::next_leaf), but the search is also done once `deadline` has
+    /// passed and it has looked at one move.
+    fn next_leaf_before(&mut self, deadline: Deadline) -> Option<Leaf> {
         while self.simulations_left > 0 {
+            // The first simulation only judges the position itself. The second is the first
+            // to look at a move, and without one there would be no result.
+            if self.tree.node(ROOT).visits >= 2 && deadline.has_passed() {
+                return None;
+            }
             self.simulations_left -= 1;
             let rule = &self.rule;
             let leaf = self
@@ -199,6 +235,7 @@ impl TreeSearch {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::time::{Duration, Instant};
 
     use c4_solver::{Score, Solver};
     use c4_test_positions::{position, position_with};
@@ -311,6 +348,62 @@ mod tests {
                 // The position itself comes first. No game ends this early.
                 assert_eq!(judged.get(), simulations + 1, "{method:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_search_that_is_out_of_time_has_looked_at_one_move() {
+        for method in METHODS {
+            let judged = Cell::new(0);
+            let mut evaluator = JudgeWith(|position: &Position| {
+                judged.set(judged.get() + 1);
+                let mut judgment = no_idea(position);
+                judgment.policy_logits[5] = 4.0;
+                judgment
+            });
+            let Ok(result) = search_position(
+                Position::new(),
+                &settings(method, /*simulations=*/ 1000),
+                &mut evaluator,
+                Deadline::At(Instant::now()),
+            );
+            assert_eq!(judged.get(), 2, "{method:?}");
+            // The only move that it had time for is the most promising one.
+            assert_eq!(result.column.to_string(), "6", "{method:?}");
+            assert_eq!(result.value, 0.0, "{method:?}");
+        }
+    }
+
+    #[test]
+    fn a_search_also_runs_out_of_time_when_all_games_have_ended() {
+        // Only the top of column 1 is empty, so the second simulation and all later ones end
+        // in a full board, and nothing needs judging any more.
+        let position = position("65617356615221567642233737747314144542532");
+        let settings = settings(SearchMethod::Puct, /*simulations=*/ u32::MAX);
+        let deadline = Deadline::after(Duration::from_millis(10));
+        let Ok(result) = search_position(position, &settings, &mut JudgeWith(no_idea), deadline);
+        assert_eq!(result.column.to_string(), "1");
+        // All its simulations would take many minutes.
+        assert!(deadline.has_passed());
+    }
+
+    #[test]
+    fn the_value_is_that_of_the_position_for_the_side_to_move() {
+        for method in METHODS {
+            // X is to move, and has three in column 1.
+            let wins = search(
+                position("121212"),
+                &settings(method, /*simulations=*/ 200),
+                no_idea,
+            );
+            assert!(wins.value > 0.9, "{method:?}: {wins:?}");
+            // O is to move, and X has 3, 4 and 5 in the bottom row, with both ends open.
+            let loses = search(
+                position("33445"),
+                &settings(method, /*simulations=*/ 500),
+                no_idea,
+            );
+            assert!(loses.value < -0.8, "{method:?}: {loses:?}");
         }
     }
 

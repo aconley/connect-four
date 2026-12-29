@@ -1,10 +1,8 @@
 //! The player that searches for its moves.
 
-use std::time::Instant;
-
 use arrayvec::ArrayVec;
 use c4_core::{Cell, Column, Position};
-use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
+use c4_players::{ChosenMove, Deadline, Game, Player, PlayerError, SearchLimits};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -73,10 +71,7 @@ impl AlphaBetaPlayer {
     /// The best move that it finds by looking one ply ahead, then two, and so on, until
     /// the result is certain or it meets a limit. The game must not be over.
     fn best_move(&mut self, position: &Position, limits: &SearchLimits) -> ChosenMove {
-        // A time too long to add to the clock is no limit.
-        let deadline = limits
-            .move_time
-            .and_then(|time| Instant::now().checked_add(time));
+        let deadline = limits.deadline();
         let max_depth = max_depth(self.lookahead, limits, position);
 
         // The search picks the first of equally good moves, so shuffling them makes
@@ -87,7 +82,7 @@ impl AlphaBetaPlayer {
         // The first search has no deadline, so that there is always a move.
         let mut best = self
             .searcher
-            .search(position, &columns, 1, None)
+            .search(position, &columns, 1, Deadline::Never)
             .expect("a search without a deadline finishes");
         // How far the search that found `best` looked.
         let mut best_depth = 1;
@@ -159,7 +154,7 @@ impl Player for AlphaBetaPlayer {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use c4_core::{Outcome, Side};
     use c4_players::{Evaluation, ForcedResult, GreedyPlayer, RandomPlayer};

@@ -128,6 +128,8 @@ first ones come from British Squares.)
   described where it is read.
 - Say at the call what a bare number means, if the function's name doesn't:
   `GumbelRule::new(/*simulations=*/ 5)`.
+- Instead of a function or a flag whose meaning isn't clear where it is passed, such as
+  `|| false`, use a type with named values, such as `Deadline::Never`.
 - A number of things is called `num_games`, not `games`.
 - A place on the board is a `Column`, `Row` or `Cell`, also in tests, not a number or a
   pair of numbers.

@@ -46,10 +46,40 @@ impl ForcedResult {
     }
 }
 
+/// A whole number from 0 to 100, which is all that can be read from JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8")]
+pub struct Percent(u8);
+
+impl Percent {
+    /// The percentage closest to `share`, where 1 is the whole. Less than nothing counts as 0
+    /// and more than the whole as 100, since rounding errors can lead there.
+    pub fn from_share(share: f32) -> Self {
+        Self((share.clamp(0.0, 1.0) * 100.0).round() as u8)
+    }
+}
+
+/// The number is not a [`Percent`], because it is above 100. Holds the number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0} is more than 100 percent")]
+pub struct PercentTooHigh(u8);
+
+impl TryFrom<u8> for Percent {
+    type Error = PercentTooHigh;
+
+    fn try_from(number: u8) -> Result<Self, PercentTooHigh> {
+        if number > 100 {
+            return Err(PercentTooHigh(number));
+        }
+        Ok(Self(number))
+    }
+}
+
 /// What a player thinks of the position it moves in, for its own side.
 ///
-/// In JSON, such as `{"kind":"certain","result":"win","moves":4}` or
-/// `{"kind":"estimate","score":35,"depth":14}`.
+/// In JSON, such as `{"kind":"certain","result":"win","moves":4}`,
+/// `{"kind":"estimate","score":35,"depth":14}` or
+/// `{"kind":"expected_score","percent":72}`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Evaluation {
@@ -65,6 +95,12 @@ pub enum Evaluation {
         score: i32,
         /// How far the player looked ahead, in plies (one side's turn each).
         depth: u32,
+    },
+    /// The player expects this share of the points on average, if a win counts as one point,
+    /// a draw as half and a loss as none.
+    ExpectedScore {
+        /// From 0 for a sure loss to 100 for a sure win. An even position has 50.
+        percent: Percent,
     },
 }
 
@@ -133,6 +169,12 @@ mod tests {
                 },
                 r#"{"column":"4","evaluation":{"kind":"estimate","score":-35,"depth":14}}"#,
             ),
+            (
+                Evaluation::ExpectedScore {
+                    percent: Percent(72),
+                },
+                r#"{"column":"4","evaluation":{"kind":"expected_score","percent":72}}"#,
+            ),
         ] {
             let chosen = chosen(evaluation);
             assert_eq!(serde_json::to_string(&chosen).unwrap(), json);
@@ -153,10 +195,31 @@ mod tests {
         for json in [
             r#"{"column":"4","score":1}"#,
             r#"{"column":"4","evaluation":{"kind":"certain","result":"draw","moves":1}}"#,
+            r#"{"column":"4","evaluation":{"kind":"expected_score","percent":50,"depth":1}}"#,
             r#"{"column":"4","evaluation":{"kind":"estimate","score":1,"depth":2,"moves":1}}"#,
         ] {
             assert!(serde_json::from_str::<ChosenMove>(json).is_err(), "{json}");
         }
+    }
+
+    #[test]
+    fn a_share_is_rounded_to_a_percentage() {
+        let percents = [0.0, 0.25, 0.724, 1.0].map(Percent::from_share);
+        assert_eq!(percents, [0, 25, 72, 100].map(Percent));
+        assert_eq!(
+            [-0.001, 1.001].map(Percent::from_share),
+            [0, 100].map(Percent)
+        );
+    }
+
+    #[test]
+    fn a_percentage_above_100_is_rejected() {
+        assert_eq!(
+            serde_json::from_str::<Percent>("100").unwrap(),
+            Percent(100)
+        );
+        assert!(serde_json::from_str::<Percent>("101").is_err());
+        assert!(serde_json::from_str::<Percent>("-1").is_err());
     }
 
     #[test]

@@ -471,6 +471,7 @@ function evaluatedGame(): GameState {
     { kind: "estimate", score: 35, depth: 14 },
     { kind: "estimate", score: -35, depth: 1 },
     { kind: "estimate", score: 0, depth: 14 },
+    { kind: "expected_score", percent: 72 },
     { kind: "certain", result: "win", moves: 4 },
     { kind: "certain", result: "loss", moves: 7 },
     { kind: "certain", result: "draw" },
@@ -508,7 +509,7 @@ test("what the engines think is hidden until asked for", async () => {
   await userEvent.click(enginesCheckbox());
   expect(
     drawnEvaluations().map((drawn) => drawn.querySelector("[aria-hidden]")?.textContent),
-  ).toEqual(["+35/14", "\u221235/1", "0/14", "W4", "L7", "D"]);
+  ).toEqual(["+35/14", "\u221235/1", "0/14", "72%", "W4", "L7", "D"]);
   expect(screen.getByText(/the engine is certain to win/)).toBeDefined();
   // Only the page needs to know.
   expect(socket.sent).toHaveLength(sentBefore);
@@ -524,11 +525,13 @@ test("an evaluation says in words what it means, and has its color", async () =>
     "estimated at +35, looking 14 moves ahead",
     "estimated at \u221235, looking 1 move ahead",
     "estimated at 0, looking 14 moves ahead",
+    "expects a score of 72%",
     "win in 4",
     "loss in 7",
     "draw",
   ]);
   expect(drawnEvaluations().map((drawn) => drawn.className)).toEqual([
+    "evaluation",
     "evaluation",
     "evaluation",
     "evaluation",
@@ -546,5 +549,5 @@ test("what the engines think is still shown in the next game", async () => {
   expect(document.querySelector(".with-evaluations")).toBeNull();
   socket.receive(evaluatedGame());
   expect(enginesCheckbox().checked).toBe(true);
-  expect(drawnEvaluations()).toHaveLength(6);
+  expect(drawnEvaluations()).toHaveLength(7);
 });

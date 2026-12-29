@@ -17,7 +17,7 @@ pub const DEFAULT_MOVE_TIME: Duration = Duration::from_millis(20);
 /// the player is for.
 pub fn describe_spec(subject: &str) -> String {
     format!(
-        "{subject}: {}, each with an optional :SEED, or cmd:<command line>",
+        "{subject}: {}, each with an optional :SEED, or [NAME=]cmd:<command line>",
         BuiltInPlayer::all_names()
     )
 }

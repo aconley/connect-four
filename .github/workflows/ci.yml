@@ -62,3 +62,5 @@ jobs:
       # Checks that `c4_rust.pyi` describes what is in the module.
       - run: uv run python -m mypy.stubtest c4_rust --allowlist tests/stubtest_allowlist.txt
       - run: uv run pytest
+      # The Rust code that runs a net, compared with PyTorch.
+      - run: cargo test -p c4-net-player --locked -- --ignored

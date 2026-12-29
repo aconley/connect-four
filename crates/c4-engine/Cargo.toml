@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 c4-built-in = { path = "../c4-built-in" }
+c4-net-player = { path = "../c4-net-player" }
 c4-players = { path = "../c4-players" }
 c4-protocol = { path = "../c4-protocol" }
 clap = { version = "4.6", features = ["derive", "wrap_help"] }

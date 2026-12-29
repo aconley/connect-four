@@ -57,19 +57,23 @@
 //!
 //! With its move, an engine may say what it thinks of the position it moves in, always
 //! for its own side. Without an `evaluation` it says nothing. Otherwise it is certain how
-//! the game ends if nobody makes a mistake from here on, or it estimates:
+//! the game ends if nobody makes a mistake from here on, or it estimates, or it says what
+//! share of the points it expects:
 //!
 //! ```json
 //! {"reply":"move","column":"4","evaluation":{"kind":"certain","result":"win","moves":4}}
 //! {"reply":"move","column":"4","evaluation":{"kind":"certain","result":"draw"}}
 //! {"reply":"move","column":"4","evaluation":{"kind":"estimate","score":35,"depth":14}}
+//! {"reply":"move","column":"4","evaluation":{"kind":"expected_score","percent":72}}
 //! ```
 //!
 //! `result` is `win`, `draw` or `loss`. With `win` and `loss`, `moves` is how many more
 //! pieces the winner drops, including the winning one; the engine may have missed a
 //! quicker win. A `score` is a whole number, higher
 //! is better for the engine, in no particular unit. `depth` is how far the engine looked
-//! ahead, in moves of either side.
+//! ahead, in moves of either side. `percent` is the share of the points that the engine
+//! expects on average, if a win counts as one point, a draw as half and a loss as none: a
+//! whole number from 0, a sure loss, to 100, a sure win. An even position has 50.
 //!
 //! To any command that cannot be carried out, with a reason on one line. This
 //! includes a line that is not a command, a `choose` in a finished game and a

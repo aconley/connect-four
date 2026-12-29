@@ -1,6 +1,6 @@
 # Connect 4
 
-Connect 4 engine in Rust, on the way to an AlphaZero-style player that learns the game by playing against itself. So far it has the rules, players that search ahead and two simple ones, an exact solver with a player that never errs, a page to play on, a referee that runs tournaments, and the neural net, with the program that teaches it the game. No trained net can be played against yet. It follows [British Squares](https://github.com/aconley/british-squares), and starts from parts of it.
+Connect 4 engine in Rust, on the way to an AlphaZero-style player that learns the game by playing against itself. So far it has the rules, players that search ahead and two simple ones, an exact solver with a player that never errs, a page to play on, a referee that runs tournaments, and a neural net that learns the game, with a player that searches with it. It follows [British Squares](https://github.com/aconley/british-squares), and starts from parts of it.
 
 ## Play in the browser
 
@@ -14,7 +14,7 @@ cargo run --release -p c4-server
 
 Then open <http://localhost:8080> and click a column to drop a piece there. Either side can be you or an engine. To play against another program that speaks the engine protocol, offer it to the page with `cargo run --release -p c4-server -- --engine "NAME=cmd:<command line>"`; `--help` lists the other options.
 
-Tick "Show what each move is worth" to see, in each column, how the game ends after that move if nobody then makes a mistake: `W4` is a win with the 4th piece from now, `L7` a loss to the opponent's 7th, and `D` a draw. The best moves have a ring. After the first few moves this takes some seconds. In a game with an engine, tick "Show what the engines think" to see next to each of its moves how it judged the position: `W4`, `L7` or `D` if it was certain, and otherwise its estimate, such as `+35/14`, where higher is better for the engine, which looked 14 moves ahead. The random and greedy engines do not say.
+Tick "Show what each move is worth" to see, in each column, how the game ends after that move if nobody then makes a mistake: `W4` is a win with the 4th piece from now, `L7` a loss to the opponent's 7th, and `D` a draw. The best moves have a ring. After the first few moves this takes some seconds. In a game with an engine, tick "Show what the engines think" to see next to each of its moves how it judged the position: `W4`, `L7` or `D` if it was certain, and otherwise its estimate, such as `+35/14`, where higher is better for the engine, which looked 14 moves ahead. A neural net gives the score that it expects, such as `72%`, where a win counts 100%, a draw 50% and a loss nothing. The random and greedy engines do not say.
 
 While working on the page, leave the server running and use `npm run dev` in `ui/`, which reloads as you edit.
 
@@ -35,7 +35,7 @@ Type the number of a column, 1 to 7, to drop a piece there; `help` lists the oth
 - `greedy` wins if it can. Otherwise it avoids the moves that let you win at once, and among the rest plays as near the center as it can.
 - `random` plays any legal move.
 
-A player can also be another program: `--opponent "cmd:<command line>"` runs one that speaks the [engine protocol](crates/c4-protocol/src/lib.rs), as `c4-engine` does.
+A player can also be another program: `--opponent "cmd:<command line>"` runs one that speaks the [engine protocol](crates/c4-protocol/src/lib.rs), as `c4-engine` does. That is also how to play [against a trained net](#playing-against-a-trained-net).
 
 ## Solving positions
 
@@ -179,3 +179,28 @@ This copies the run to `trainer/runs/first`, also while it is still going:
 mkdir -p trainer/runs
 uv run --directory trainer --group modal modal volume get --force c4-runs first runs
 ```
+
+### Playing against a trained net
+
+`c4-engine` can search with a trained net, in the style of AlphaZero. It runs the net without Python, with Microsoft's ONNX Runtime, whose library comes with the Python packages. First build the engine, and turn a net from a training run into a file that it can read:
+
+```sh
+cargo build --release -p c4-engine
+uv run --directory trainer python -m c4_trainer.export --net runs/first/nets/0200.pt net.onnx
+```
+
+This offers the net as `alphazero` on the page, which has to be built as in [Play in the browser](#play-in-the-browser):
+
+```sh
+cargo run --release -p c4-server -- --engine "alphazero=cmd:target/release/c4-engine --net trainer/net.onnx --onnx-runtime '$(uv run --directory trainer python -m c4_trainer.onnx_runtime)'"
+```
+
+It looks at up to 800 positions for each move, which takes about a third of a second on one core. `--simulations`, inside the quotes, changes that number.
+
+In a tournament, the players get the same time for each move. A high number of simulations lets the net use all of it. Don't set only `--depth` then, because the net ignores it:
+
+```sh
+cargo run --release -p c4-referee -- tournament hard "alphazero=cmd:target/release/c4-engine --simulations 1000000 --net trainer/net.onnx --onnx-runtime '$(uv run --directory trainer python -m c4_trainer.onnx_runtime)'"
+```
+
+The net that 200 rounds of training made, as described above, is stronger than `hard`. With 20 ms per move it won 120 of 180 games, drew 13 and lost 47, with 100 ms it won 41 of 72, drew 10 and lost 21, and with a second it won 24 of 48, drew 11 and lost 13.

@@ -102,6 +102,7 @@ impl SelectionRule for PuctRule {
         SearchResult {
             column: children[most_visited].column,
             policy,
+            value: children[most_visited].average_value(),
         }
     }
 }

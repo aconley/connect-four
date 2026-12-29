@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 arrayvec = "0.7"
 c4-core = { path = "../c4-core" }
+c4-players = { path = "../c4-players" }
 rand = "0.10"
 rand_distr = "0.6.0"
 strum = { version = "0.28.0", features = ["derive"] }

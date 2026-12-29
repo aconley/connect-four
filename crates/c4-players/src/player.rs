@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_with::{DurationMilliSeconds, serde_as};
 
-use crate::{ChosenMove, Game};
+use crate::{ChosenMove, Deadline, Game};
 
 /// Limits on how much effort a player may spend on one move.
 ///
@@ -26,6 +26,13 @@ pub struct SearchLimits {
     /// limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
+}
+
+impl SearchLimits {
+    /// When the time for a move is up, if the player starts thinking now.
+    pub fn deadline(&self) -> Deadline {
+        self.move_time.map_or(Deadline::Never, Deadline::after)
+    }
 }
 
 /// Why a player did not choose a move.

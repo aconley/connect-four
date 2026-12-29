@@ -39,7 +39,8 @@ enum Command {
     /// A player SPEC is the name of a built-in player, which may take a seed, as
     /// in `random:7`, or `cmd:<command line>` for an engine subprocess; in the
     /// command line, an argument that contains spaces or backslashes needs
-    /// quotes, as in a shell.
+    /// quotes, as in a shell. `<name>=cmd:<command line>` gives it a short name
+    /// for the table.
     ///
     /// A subprocess that crashes, sends garbage or times out forfeits that game
     /// and every remaining one. If any game ends that way, a warning is printed
@@ -53,8 +54,8 @@ enum Command {
     /// Play a game at the terminal against a player
     ///
     /// Plays one game against a player SPEC: the name of a built-in player, which may
-    /// take a seed, as in `random:7`, or `cmd:<command line>` for an engine subprocess.
-    /// Enter a column, 1 to 7; `help` lists the commands, and `quit` or `resign`
+    /// take a seed, as in `random:7`, or `[<name>=]cmd:<command line>` for an engine
+    /// subprocess. Enter a column, 1 to 7; `help` lists the commands, and `quit` or `resign`
     /// gives up the game. X moves first.
     #[command(
         verbatim_doc_comment,

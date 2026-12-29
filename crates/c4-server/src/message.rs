@@ -43,6 +43,7 @@
 //!   ```json
 //!   [{"column":"4","evaluation":{"kind":"certain","result":"win","moves":21}},
 //!    {"column":"4","evaluation":{"kind":"estimate","score":-35,"depth":14}},
+//!    {"column":"4","evaluation":{"kind":"expected_score","percent":72}},
 //!    {"column":"3"}]
 //!   ```
 //!
@@ -50,7 +51,9 @@
 //!   with `result` and `moves` as in `analysis` below, except that the engine may have
 //!   missed a quicker win. An `estimate` has a `score`, higher
 //!   being better for the engine, in no particular unit, and the `depth` that the engine
-//!   looked ahead, in moves of either side.
+//!   looked ahead, in moves of either side. An `expected_score` has the `percent` of the
+//!   points that the engine expects on average, if a win counts as one point, a draw as
+//!   half and a loss as none: from 0, a sure loss, to 100, a sure win.
 //! - `board` has for each column, from the left, whose pieces are in it, from
 //!   the bottom up.
 //! - `winning_cells` has the cells of the lines of four or more that won the
@@ -227,7 +230,7 @@ pub enum Status {
 #[cfg(test)]
 mod tests {
     use c4_core::Row;
-    use c4_players::Evaluation;
+    use c4_players::{Evaluation, Percent};
 
     use super::*;
 
@@ -303,6 +306,12 @@ mod tests {
                     depth: 14,
                 },
             ),
+            chosen(
+                "4",
+                Evaluation::ExpectedScore {
+                    percent: Percent::from_share(0.72),
+                },
+            ),
             chosen("3", Evaluation::NotGiven),
         ];
         assert_eq!(
@@ -310,6 +319,7 @@ mod tests {
             concat!(
                 r#"[{"column":"4","evaluation":{"kind":"certain","result":"win","moves":21}},"#,
                 r#"{"column":"4","evaluation":{"kind":"estimate","score":-35,"depth":14}},"#,
+                r#"{"column":"4","evaluation":{"kind":"expected_score","percent":72}},"#,
                 r#"{"column":"3"}]"#,
             )
         );

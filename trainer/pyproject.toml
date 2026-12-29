@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-# ONNX Runtime checks the exported nets.
+# ONNX Runtime checks the exported nets, and `c4-engine` loads its library.
 dev = ["mypy>=2.4", "onnxruntime>=1.32", "pytest>=9.2", "ruff>=0.17"]
 # Only for `modal_app.py`, so not installed unless asked for.
 modal = ["modal>=1.7"]

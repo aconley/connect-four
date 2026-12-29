@@ -75,11 +75,14 @@ export type ForcedResult =
 /**
  * What an engine thought of the position it moved in, for its own side. An estimate's
  * `score` is higher the better, in no particular unit, and `depth` is how many moves of
- * either side the engine looked ahead.
+ * either side the engine looked ahead. `percent` is the share of the points that the
+ * engine expects on average, from 0 to 100, where a win counts as one point, a draw as
+ * half and a loss as none.
  */
 export type Evaluation =
   | ({ kind: "certain" } & ForcedResult)
-  | { kind: "estimate"; score: number; depth: number };
+  | { kind: "estimate"; score: number; depth: number }
+  | { kind: "expected_score"; percent: number };
 
 /** A move of the game, with what its engine thought, if it said. */
 export interface PlayedMove {

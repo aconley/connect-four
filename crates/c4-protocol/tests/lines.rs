@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use std::time::Duration;
 
 use c4_core::Column;
-use c4_players::{ChosenMove, Evaluation, ForcedResult, SearchLimits};
+use c4_players::{ChosenMove, Evaluation, ForcedResult, Percent, SearchLimits};
 use c4_protocol::{Command, Reply};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -75,6 +75,12 @@ fn every_documented_reply_parses_and_prints_back() {
             Evaluation::Estimate {
                 score: 35,
                 depth: 14,
+            },
+        ),
+        (
+            r#"{"reply":"move","column":"4","evaluation":{"kind":"expected_score","percent":72}}"#,
+            Evaluation::ExpectedScore {
+                percent: Percent::from_share(0.72),
             },
         ),
     ] {

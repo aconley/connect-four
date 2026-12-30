@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
 from torch import Tensor
 from torch.nn import functional
 
+from c4_trainer.graphics_card import use_16_bits_if_cuda
 from c4_trainer.net import PositionNet
 from c4_trainer.self_play import Examples
 
@@ -90,7 +91,8 @@ def train(
     totals = torch.zeros(2, device=device)
     for _ in range(steps):
         batch = _random_batch(everything, batch_size, random)
-        losses = _losses(net, batch)
+        with use_16_bits_if_cuda(net):
+            losses = _losses(net, batch)
         optimizer.zero_grad()
         losses.sum().backward()  # type: ignore[no-untyped-call]
         optimizer.step()

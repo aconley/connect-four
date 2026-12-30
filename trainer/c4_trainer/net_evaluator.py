@@ -7,6 +7,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
+from c4_trainer.graphics_card import use_16_bits_if_cuda
 from c4_trainer.net import PositionNet
 
 FloatArray = npt.NDArray[np.float32]
@@ -30,9 +31,11 @@ def net_evaluator(net: PositionNet) -> Iterator[Evaluate]:
 
     @torch.inference_mode()
     def evaluate(planes: FloatArray) -> tuple[FloatArray, FloatArray]:
-        output = net(torch.from_numpy(planes).to(device))
-        win, _, loss = output.result.softmax(dim=1).unbind(dim=1)
-        return output.policy.numpy(force=True), (win - loss).numpy(force=True)
+        with use_16_bits_if_cuda(net):
+            output = net(torch.from_numpy(planes).to(device))
+        # NumPy doesn't know the 16-bit numbers that the net may have used.
+        win, _, loss = output.result.float().softmax(dim=1).unbind(dim=1)
+        return output.policy.float().numpy(force=True), (win - loss).numpy(force=True)
 
     was_training = net.training
     # Batch normalization works differently in training.

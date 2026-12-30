@@ -131,6 +131,8 @@ first ones come from British Squares.)
 - Instead of a function or a flag whose meaning isn't clear where it is passed, such as
   `|| false`, use a type with named values, such as `Deadline::Never`.
 - A number of things is called `num_games`, not `games`.
+- A function that does its work only under a condition says so in its name:
+  `compile_if_cuda`, not `compile_net`.
 - A place on the board is a `Column`, `Row` or `Cell`, also in tests, not a number or a
   pair of numbers.
 - `while` loops in const contexts get a one-line comment that `for` is not

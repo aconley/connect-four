@@ -34,6 +34,7 @@ from c4_rust import GradedPositions, Grades
 
 from c4_trainer.config import Config, add_config_option
 from c4_trainer.grade import grade_net
+from c4_trainer.graphics_card import compile_if_cuda
 from c4_trainer.net_evaluator import net_evaluator
 from c4_trainer.replacing_files import replacing
 from c4_trainer.saved_net import save_net
@@ -66,6 +67,7 @@ class _Run:
         self._check_config()
 
         self.net = config.create_net().to(device)
+        compile_if_cuda(self.net)
         self.optimizer = torch.optim.AdamW(self.net.parameters(), lr=config.training.learning_rate)
         self.rounds_done = 0
         self.checkpoint = folder / "checkpoint.pt"

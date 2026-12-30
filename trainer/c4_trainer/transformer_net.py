@@ -6,8 +6,8 @@ matter to each other. That could help in the opening of a game, where threats at
 ends of the board decide together who runs out of good moves first. In exchange, the net
 has to learn that nearby cells belong together, which a convolutional net has built in.
 
-The board becomes a list of 42 tokens, one for each cell. A token is the list of a cell's
-features. The trunk is a stack of blocks, each with two steps:
+The board becomes a list of 42 tokens, one for each cell of its 6 rows and 7 columns. A
+token is the list of a cell's features. The trunk is a stack of blocks, each with two steps:
 
 1. **gather**: each cell takes a weighted average of what the cells of the board have to
    offer (`_Attention`);
@@ -155,12 +155,12 @@ class _Attention(nn.Module):
 def _steps_between_cells() -> Tensor:
     """Numbers the steps that lead from one cell to another.
 
-    Returns a table of shape (42, 42), because each of the 42 cells can look at each of
-    them, itself included. The entry in row `a` and column `b` is the number of the step from
-    cell `a` to cell `b`. Equal steps have the same number: from the bottom left corner to the
-    cell diagonally above it is the same step as from there to the next one. So the net learns
-    one weight for each of the 143 different steps, not one for each of the 1,764 pairs of
-    cells.
+    The board has 6 rows and 7 columns, so 42 cells, and each cell can look at every cell,
+    itself included. This returns a table of shape (42, 42). The entry in row `a` and
+    column `b` is the number of the step from cell `a` to cell `b`. Equal steps have the same
+    number: from the bottom left corner to the cell diagonally above it is the same step as
+    from there to the next one. So the net learns one weight for each of the 143 different
+    steps, not one for each of the 1,764 pairs of cells.
     """
     cells = torch.arange(CELLS)
     row, column = cells // COLUMNS, cells % COLUMNS

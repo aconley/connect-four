@@ -1,0 +1,15 @@
+# Like `more-games`, but with a larger convolutional net, to compare with `transformer`. It has
+# almost three times as many weights as the default net, and on one CPU core it takes about
+# three times as long to judge a position, against twice as long for the transformer. For 100
+# rounds.
+
+[net]
+design = "convolutional"
+channels = 96
+blocks = 8
+
+[self_play]
+method = "gumbel"
+simulations = 16
+games = 4000
+parallel_games = 2000

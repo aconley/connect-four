@@ -1,0 +1,13 @@
+# Like `more-games`, but with a transformer, which has about as many weights. For 100 rounds,
+# because `more-games` hardly got better after round 90.
+
+[net]
+design = "transformer"
+channels = 80
+blocks = 5
+
+[self_play]
+method = "gumbel"
+simulations = 16
+games = 4000
+parallel_games = 2000

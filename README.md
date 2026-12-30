@@ -187,6 +187,8 @@ Such runs compared how much search self-play needs. The table shows how often th
 
 In `lower-rate` and `more-search`, the learning rate also falls after round 100. With Gumbel search, 16 simulations teach a net about as much as 100. Four times as many games, which also means four times as much training in each round, then helped more than four times as much search. Each of these is a single run, so small differences may be chance.
 
+The net can also have another design. `transformer` is like `more-games`, but its net is a transformer, in which every cell can look at the whole board at once. `larger-net` has an ordinary net that is slower than that transformer, for comparison.
+
 This copies the run to `trainer/runs/first`, also while it is still going:
 
 ```sh

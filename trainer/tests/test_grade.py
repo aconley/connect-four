@@ -50,7 +50,7 @@ def test_the_command_prints_a_row_for_the_net_and_each_search(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = tmp_path / "tiny.toml"
-    config.write_text("[net]\nchannels = 8\nblocks = 1\n")
+    config.write_text('[net]\ndesign = "convolutional"\nchannels = 8\nblocks = 1\n')
     for options, names in [
         ([], ["net alone"]),
         (["--simulations=2"], ["net alone", "puct", "gumbel"]),

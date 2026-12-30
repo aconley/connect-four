@@ -7,6 +7,7 @@ that differ from the defaults below.
 import argparse
 import tomllib
 from pathlib import Path
+from typing import Annotated
 
 import torch
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,11 +16,13 @@ from c4_trainer.convolutional_net import ConvolutionalNetSettings
 from c4_trainer.net import PositionNet
 from c4_trainer.self_play import SelfPlaySettings
 from c4_trainer.training import TrainingSettings
+from c4_trainer.transformer_net import TransformerNetSettings
 
-# The settings of any design of the net. A second design makes this a union that
-# pydantic tells apart by `design`:
-# `Annotated[A | B, Field(discriminator="design")]`.
-AnyNetSettings = ConvolutionalNetSettings
+# The settings of any design of the net, told apart by `design`. A file that has a `[net]`
+# section has to name it, because the other settings mean something else in each design.
+AnyNetSettings = Annotated[
+    ConvolutionalNetSettings | TransformerNetSettings, Field(discriminator="design")
+]
 
 
 class Config(BaseModel):

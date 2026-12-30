@@ -1,18 +1,18 @@
 """A net of layers of small filters.
 
 The main part, the trunk, turns the planes into features of each cell. In each
-layer, a cell sees its neighbors, so that news travels one cell per layer. Two small
-outputs, called heads, read the policy and the result off those features.
+layer, a cell sees its neighbors, so that news travels one cell per layer.
 """
 
 from typing import Literal
 
-from c4_rust import COLUMNS, INPUT_PLANES, ROWS
+from c4_rust import INPUT_PLANES
 from pydantic import PositiveInt
 from torch import Tensor, nn
 from torch.nn import functional
 
-from c4_trainer.net import RESULTS, NetOutput, NetSettings, PositionNet
+from c4_trainer.heads import policy_head, result_head
+from c4_trainer.net import NetOutput, NetSettings, PositionNet
 
 
 class ConvolutionalNet(PositionNet):
@@ -27,18 +27,10 @@ class ConvolutionalNet(PositionNet):
         """
         super().__init__()
         self.trunk = _convolutional_trunk(channels, blocks)
-        # One filter that covers a whole column. It has the same weights for every
-        # column, so what it learns about one column helps in the others. The trunk's
-        # features already know where on the board they are, because the empty-cells
-        # plane shows the edges.
-        self.policy = nn.Sequential(nn.Conv2d(channels, 1, kernel_size=(ROWS, 1)), nn.Flatten())
-        # The result depends on the whole board, so it has layers that see all of it.
-        self.result = nn.Sequential(
-            nn.Flatten(),
-            nn.Linear(channels * ROWS * COLUMNS, channels),
-            nn.SiLU(),
-            nn.Linear(channels, RESULTS),
-        )
+        # The features know where on the board they are, because the empty-cells plane shows
+        # the edges.
+        self.policy = policy_head(channels)
+        self.result = result_head(channels)
 
     def forward(self, planes: Tensor) -> NetOutput:
         """Judges a batch of positions, given as planes of shape (batch, 3, 6, 7)."""

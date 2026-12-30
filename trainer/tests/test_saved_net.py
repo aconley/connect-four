@@ -69,7 +69,7 @@ def _write_nothing(path: Path) -> None:
 
 
 def _write_text(path: Path) -> None:
-    path.write_text("[net]\nchannels = 8\n")
+    path.write_text('[net]\ndesign = "convolutional"\nchannels = 8\n')
 
 
 def _write_empty(path: Path) -> None:
@@ -112,7 +112,7 @@ def test_the_command_line_picks_the_saved_net(trained: PositionNet, tmp_path: Pa
 
 def test_the_command_line_picks_a_random_net_of_the_config(tmp_path: Path) -> None:
     config = tmp_path / "tiny.toml"
-    config.write_text("seed = 5\n[net]\nchannels = 8\nblocks = 1\n")
+    config.write_text('seed = 5\n[net]\ndesign = "convolutional"\nchannels = 8\nblocks = 1\n')
     args = _parser().parse_args(["--config", str(config)])
     _assert_same_answers(chosen_net(args), CONFIG.create_net())
 

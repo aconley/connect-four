@@ -6,17 +6,32 @@ import onnxruntime
 import pytest
 import torch
 
-from c4_trainer.convolutional_net import ConvolutionalNet
+from c4_trainer.config import AnyNetSettings
+from c4_trainer.convolutional_net import ConvolutionalNet, ConvolutionalNetSettings
 from c4_trainer.export import export_net, main
+from c4_trainer.net import PositionNet
+from c4_trainer.transformer_net import TransformerNetSettings
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(
+    scope="module",
+    params=[
+        ConvolutionalNetSettings(channels=8, blocks=2),
+        TransformerNetSettings(channels=8, blocks=2),
+    ],
+    ids=lambda settings: settings.design,
+)
 def exported(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[ConvolutionalNet, onnxruntime.InferenceSession]:
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[PositionNet, onnxruntime.InferenceSession]:
     """A net in training, and the same net read back from its file."""
     torch.manual_seed(1)
-    net = ConvolutionalNet(channels=8, blocks=2)
+    settings: AnyNetSettings = request.param
+    net = settings.create_net()
+    # Some layers of a transformer start at zero, and would hide a mistake in the others.
+    with torch.no_grad():
+        for weights in net.parameters():
+            weights.add_(torch.randn_like(weights), alpha=0.1)
     # In training, batch normalization also remembers averages, and uses them to play.
     net(torch.randn(16, 3, 6, 7))
     path: Path = tmp_path_factory.mktemp("net") / "net.onnx"
@@ -27,7 +42,7 @@ def exported(
 
 @pytest.mark.parametrize("batch", [1, 2, 33])
 def test_exported_net_gives_the_same_answers(
-    exported: tuple[ConvolutionalNet, onnxruntime.InferenceSession], batch: int
+    exported: tuple[PositionNet, onnxruntime.InferenceSession], batch: int
 ) -> None:
     net, session = exported
     planes = torch.randn(batch, 3, 6, 7)
@@ -50,7 +65,7 @@ def test_the_command_writes_a_file_that_loads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = tmp_path / "tiny.toml"
-    config.write_text("[net]\nchannels = 8\nblocks = 1\n")
+    config.write_text('[net]\ndesign = "convolutional"\nchannels = 8\nblocks = 1\n')
     path = tmp_path / "net.onnx"
     monkeypatch.setattr(sys, "argv", ["export", str(path), "--config", str(config)])
     main()

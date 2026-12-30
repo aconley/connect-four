@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { NewGame, Player, Side, Welcome } from "./messages";
 import { sideName } from "./names";
 
@@ -7,7 +7,7 @@ export function defaultGame({ engines }: Welcome): NewGame {
   return {
     type: "new_game",
     first: "human",
-    second: engines[0] === undefined ? "human" : { engine: engines[0] },
+    second: engines[0] === undefined ? "human" : { engine: engines[0].name },
   };
 }
 
@@ -35,13 +35,13 @@ export function SetupForm({
         <PlayerSelect
           side="first"
           player={setup.first}
-          engines={welcome.engines}
+          welcome={welcome}
           onChange={(first) => setSetup({ ...setup, first })}
         />
         <PlayerSelect
           side="second"
           player={setup.second}
-          engines={welcome.engines}
+          welcome={welcome}
           onChange={(second) => setSetup({ ...setup, second })}
         />
         <button type="submit">Start</button>
@@ -50,35 +50,84 @@ export function SetupForm({
   );
 }
 
-/** Chooses who plays `side`. */
+/** The choice of a net with its own playouts. No engine from the server has an `=` in its name. */
+const OWN_PLAYOUTS = "=net";
+
+/** How many playouts to suggest: between those of the engines with fixed numbers. */
+const SUGGESTED_PLAYOUTS = 300;
+
+/** Chooses who plays `side`, and says what that player does. */
 function PlayerSelect({
   side,
   player,
-  engines,
+  welcome: { engines, net },
   onChange,
 }: {
   side: Side;
   player: Player;
-  engines: string[];
+  welcome: Welcome;
   onChange: (player: Player) => void;
 }) {
+  const descriptionId = useId();
+  const playouts =
+    player !== "human" && "net" in player ? player.net.playouts : undefined;
+
+  function choose(value: string) {
+    // Engine names are never empty, so the empty value can stand for a human.
+    if (value === "") onChange("human");
+    else if (value === OWN_PLAYOUTS) onChange({ net: { playouts: SUGGESTED_PLAYOUTS } });
+    else onChange({ engine: value });
+  }
+
+  let value = "";
+  let description: string | undefined;
+  if (playouts !== undefined) {
+    value = OWN_PLAYOUTS;
+    description = net?.description;
+  } else if (player !== "human" && "engine" in player) {
+    value = player.engine;
+    description = engines.find(({ name }) => name === value)?.description;
+  }
+
   return (
-    <label>
-      {sideName(side)} ({side})
-      <select
-        // Engine names are never empty, so the empty value can stand for a human.
-        value={player === "human" ? "" : player.engine}
-        onChange={({ target }) =>
-          onChange(target.value === "" ? "human" : { engine: target.value })
-        }
-      >
-        <option value="">Human</option>
-        {engines.map((engine) => (
-          <option key={engine} value={engine}>
-            {engine}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="player">
+      <label>
+        {sideName(side)} ({side})
+        <select
+          value={value}
+          aria-describedby={description && descriptionId}
+          onChange={({ target }) => choose(target.value)}
+        >
+          <option value="">Human</option>
+          {engines.map(({ name }) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+          {net && <option value={OWN_PLAYOUTS}>net-custom</option>}
+        </select>
+      </label>
+      {net && playouts !== undefined && (
+        <label>
+          Playouts
+          <input
+            type="number"
+            required
+            min={1}
+            max={net.max_playouts}
+            // While the field is empty, there is no number to show.
+            value={Number.isNaN(playouts) ? "" : playouts}
+            onChange={({ target }) =>
+              onChange({ net: { playouts: target.valueAsNumber } })
+            }
+          />
+        </label>
+      )}
+      {description && (
+        <p id={descriptionId} className="hint">
+          {description}
+        </p>
+      )}
+    </div>
   );
 }

@@ -1,6 +1,7 @@
 //! Engines that choose moves on their own threads, so that a slow one never
 //! blocks the server.
 
+use std::num::NonZeroU32;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -8,30 +9,65 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use c4_core::IllegalMove;
+use c4_net_player::AlphaZeroPlayer;
 use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
-use c4_referee::{SpecError, player_from_spec};
+use c4_referee::player_from_spec;
 use tokio::sync::mpsc::UnboundedSender;
+
+use crate::trained_net::TrainedNet;
 
 /// How long an external engine may take to answer beyond its move time. Getting
 /// ready for a game may take longer; see [`player_from_spec`].
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// An engine the browser can choose.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An engine that the browser can choose by name.
+#[derive(Clone)]
 pub struct EngineOption {
     /// What the browser calls it.
     pub name: String,
-    /// How to run it, as [`player_from_spec`] reads it.
-    pub spec: String,
+    /// What it does, for the person who chooses.
+    pub description: String,
+    /// How to run it.
+    pub engine: Engine,
 }
 
-impl EngineOption {
+/// How to run an engine.
+#[derive(Clone)]
+pub enum Engine {
+    /// As [`player_from_spec`] reads it.
+    Spec(String),
+    /// The neural net, with a search.
+    Net {
+        /// The net.
+        net: TrainedNet,
+        /// How many positions it looks at for each move.
+        playouts: NonZeroU32,
+    },
+}
+
+impl Engine {
     /// Builds the player, with a seed that differs from game to game unless
     /// the spec fixes one.
-    pub fn build(&self) -> Result<Box<dyn Player>, SpecError> {
-        let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
-        let seed = since_epoch.map_or(0, |time| time.as_nanos() as u64);
-        player_from_spec(&self.spec, seed, REPLY_TIMEOUT)
+    pub fn build(&self) -> anyhow::Result<Box<dyn Player>> {
+        match self {
+            Self::Spec(spec) => {
+                let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
+                let seed = since_epoch.map_or(0, |time| time.as_nanos() as u64);
+                Ok(player_from_spec(spec, seed, REPLY_TIMEOUT)?)
+            }
+            Self::Net { net, playouts } => {
+                Ok(Box::new(AlphaZeroPlayer::new(net.evaluator()?, *playouts)))
+            }
+        }
+    }
+
+    /// The limits on each of its moves, where `limits` are those of the server. The net has
+    /// none, because its number of playouts already limits it, and is what was chosen.
+    fn own_limits(&self, limits: SearchLimits) -> SearchLimits {
+        match self {
+            Self::Spec(_) => limits,
+            Self::Net { .. } => SearchLimits::default(),
+        }
     }
 }
 
@@ -69,12 +105,9 @@ impl Drop for EngineThread {
 
 impl EngineThread {
     /// Starts `engine`, which gets ready for a game at once and gets `limits`
-    /// for each move.
-    pub fn start(
-        engine: EngineOption,
-        limits: SearchLimits,
-        answers: UnboundedSender<Answer>,
-    ) -> Self {
+    /// for each move, unless it is the net, which has its number of playouts.
+    pub fn start(engine: Engine, limits: SearchLimits, answers: UnboundedSender<Answer>) -> Self {
+        let limits = engine.own_limits(limits);
         let (requests, incoming) = mpsc::channel::<Request>();
         thread::spawn(move || {
             let build = || engine.build();
@@ -133,9 +166,9 @@ impl EngineThread {
 type Ready = Result<Box<dyn Player>, PlayerError>;
 
 /// Builds a player and gets it ready for a game.
-fn set_up(build: impl FnOnce() -> Result<Box<dyn Player>, SpecError>) -> Ready {
+fn set_up(build: impl FnOnce() -> anyhow::Result<Box<dyn Player>>) -> Ready {
     catch_crash(|| {
-        let mut player = build().map_err(|e| PlayerError::Failed(e.to_string()))?;
+        let mut player = build().map_err(|e| PlayerError::Failed(format!("{e:#}")))?;
         player.new_game()?;
         Ok(player)
     })
@@ -146,7 +179,7 @@ fn set_up(build: impl FnOnce() -> Result<Box<dyn Player>, SpecError>) -> Ready {
 /// unusable, so the next call starts with a new one.
 fn choose_move(
     player: &mut Option<Ready>,
-    build: impl FnOnce() -> Result<Box<dyn Player>, SpecError>,
+    build: impl FnOnce() -> anyhow::Result<Box<dyn Player>>,
     request: &Request,
     limits: &SearchLimits,
 ) -> Result<ChosenMove, PlayerError> {
@@ -268,7 +301,7 @@ mod tests {
             ),
         ] {
             let mut player = None;
-            let build = || -> Result<Box<dyn Player>, SpecError> {
+            let build = || -> anyhow::Result<Box<dyn Player>> {
                 Ok(Box::new(StubbornPlayer {
                     choice: choice.clone(),
                 }))
@@ -296,9 +329,9 @@ mod tests {
     fn a_failed_setup_is_reported_once_and_then_tried_again() {
         let request = request_for(Game::new());
         let limits = SearchLimits::default();
-        let error = || SpecError::Engine("no such engine".to_owned());
+        let error = || anyhow::anyhow!("no such engine");
         let mut player = Some(set_up(|| Err(error())));
-        let build = || -> Result<Box<dyn Player>, SpecError> { Ok(Box::new(GreedyPlayer::new(0))) };
+        let build = || -> anyhow::Result<Box<dyn Player>> { Ok(Box::new(GreedyPlayer::new(0))) };
         let failed = choose_move(&mut player, build, &request, &limits);
         assert_eq!(
             failed,
@@ -311,10 +344,7 @@ mod tests {
     #[test]
     fn stopping_ends_the_long_search_of_perfect() {
         let (sender, mut answers) = tokio::sync::mpsc::unbounded_channel();
-        let engine = EngineOption {
-            name: "perfect".to_owned(),
-            spec: "perfect".to_owned(),
-        };
+        let engine = Engine::Spec("perfect".to_owned());
         let mut thread = EngineThread::start(engine, SearchLimits::default(), sender);
         // Just after the openings, so this takes long.
         let moves = "44444326".chars().map(|m| m.to_string().parse().unwrap());

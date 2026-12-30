@@ -50,8 +50,8 @@ pub enum NetError {
 }
 
 /// Microsoft's ONNX Runtime, loaded and ready to run nets. A process can load it only once,
-/// so all of its nets share one.
-#[derive(Debug)]
+/// so all of its nets share one. A clone is another handle to the same one.
+#[derive(Clone, Debug)]
 pub struct OnnxRuntime {
     environment: Environment,
 }

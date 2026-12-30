@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,13 @@ struct Server {
 
 impl Server {
     fn start(args: &[&str]) -> Self {
+        // In this folder there are no Python packages, so these servers have no neural net.
+        Self::start_in(Path::new(env!("CARGO_MANIFEST_DIR")), args)
+    }
+
+    fn start_in(folder: &Path, args: &[&str]) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_c4-server"))
+            .current_dir(folder)
             .args(["--port", "0"])
             .args(args)
             .stdout(Stdio::piped())
@@ -149,6 +155,19 @@ fn engine(name: &str) -> Value {
     json!({ "engine": name })
 }
 
+fn net(playouts: u32) -> Value {
+    json!({ "net": { "playouts": playouts } })
+}
+
+/// The names of the engines in `welcome`.
+fn engine_names(welcome: &Value) -> Vec<&str> {
+    let engines = welcome["engines"].as_array().unwrap();
+    engines
+        .iter()
+        .map(|engine| engine["name"].as_str().unwrap())
+        .collect()
+}
+
 /// A directory holding a page, inside one that holds a file which must not be
 /// served. Deleted on drop.
 struct TestPage {
@@ -227,10 +246,62 @@ impl Drop for ScriptedEngine {
 fn welcome_lists_the_engines() {
     let server = Server::start(&["--engine", "fixed=greedy:7"]);
     let (_, welcome) = server.connect();
+    let names = [
+        "easy", "medium", "hard", "perfect", "greedy", "random", "fixed",
+    ];
+    assert_eq!(engine_names(&welcome), names);
     assert_eq!(
-        welcome,
-        json!({"type": "welcome", "engines": ["easy", "medium", "hard", "perfect", "greedy", "random", "fixed"]})
+        welcome["engines"][5],
+        json!({"name": "random", "description": "Plays any legal move at random."})
     );
+    assert_eq!(welcome["net"], Value::Null);
+}
+
+#[test]
+fn a_net_that_the_server_does_not_have_is_an_error() {
+    let server = Server::start(&[]);
+    let (mut browser, _) = server.connect();
+    let reply = browser.new_game(human(), net(5));
+    assert_eq!(
+        reply,
+        json!({"type": "error", "message": "there is no neural net"})
+    );
+}
+
+#[test]
+#[ignore = "needs the Python packages of trainer/"]
+fn the_net_in_the_repository_plays_with_any_number_of_playouts() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let server = Server::start_in(&repository, &["--pace", "0"]);
+    let (mut browser, welcome) = server.connect();
+    assert_eq!(
+        engine_names(&welcome)[6..],
+        ["pure-net", "net-100", "net-800"]
+    );
+    assert_eq!(welcome["net"]["max_playouts"], 10_000);
+
+    let state = browser.new_game(engine("pure-net"), net(20));
+    assert_eq!(
+        state["players"],
+        json!({"first": {"engine": "pure-net"}, "second": {"net": {"playouts": 20}}})
+    );
+    let state = browser.wait_for_engines(state);
+    assert_eq!(state["status"]["kind"], "finished");
+    assert_eq!(
+        state["moves"][0]["evaluation"]["kind"], "expected_score",
+        "{state}"
+    );
+
+    // An undo ends a search that would take seconds or more.
+    browser.new_game(human(), net(10_000));
+    let start = Instant::now();
+    for _ in 0..20 {
+        browser.play("4");
+        browser.undo();
+    }
+    let state = browser.new_game(net(1), human());
+    browser.wait_for_engines(state);
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[test]

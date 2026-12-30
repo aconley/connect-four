@@ -8,15 +8,16 @@ use c4_players::{GreedyPlayer, Player, RandomPlayer};
 use c4_search::{AlphaBetaPlayer, Lookahead};
 use c4_solver::PerfectPlayer;
 use clap::ValueEnum;
+use strum::EnumMessage;
 
-/// A player that can be chosen by its name alone. The help of the command line shows
-/// the descriptions below.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, strum::IntoStaticStr)]
+/// A player that can be chosen by its name alone. The help of the command line and the
+/// page show the descriptions below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, strum::IntoStaticStr, EnumMessage)]
 #[strum(serialize_all = "lowercase")]
 pub enum BuiltInPlayer {
     /// Looks only at its own next move, and at whether it lets either side win soon.
     Easy,
-    /// Looks five plies (one side's turn each) ahead.
+    /// Looks five moves ahead, counting both sides.
     Medium,
     /// Looks as far ahead as the time allows.
     Hard,
@@ -25,7 +26,7 @@ pub enum BuiltInPlayer {
     /// Wins if it can, stops the opponent from winning at once, and otherwise
     /// plays near the center.
     Greedy,
-    /// Picks a uniformly random legal move.
+    /// Plays any legal move at random.
     Random,
 }
 
@@ -43,6 +44,15 @@ impl BuiltInPlayer {
     /// What people call it: a lowercase word.
     pub fn name(self) -> &'static str {
         self.into()
+    }
+
+    /// What it does, in a sentence or two for the person who chooses a player.
+    pub fn description(self) -> String {
+        let comment = self
+            .get_documentation()
+            .expect("every variant has a comment");
+        // The comment above the variant, whose line breaks mean nothing.
+        comment.lines().collect::<Vec<_>>().join(" ")
     }
 
     /// All the names, separated by commas, for a message or a help text.
@@ -79,6 +89,18 @@ mod tests {
         }
         assert_eq!(BuiltInPlayer::from_name("chess"), None);
         assert_eq!(BuiltInPlayer::from_name("Easy"), None);
+    }
+
+    #[test]
+    fn every_player_has_a_description() {
+        for player in BuiltInPlayer::all() {
+            assert!(player.description().ends_with('.'), "{player:?}");
+        }
+        assert_eq!(
+            BuiltInPlayer::Greedy.description(),
+            "Wins if it can, stops the opponent from winning at once, and otherwise plays \
+             near the center."
+        );
     }
 
     #[test]

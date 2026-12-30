@@ -70,19 +70,31 @@ label {
 }
 
 button,
-select {
+select,
+input[type="number"] {
   padding: 0.4rem 0.8rem;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--control);
   color: inherit;
   font: inherit;
+}
+
+button,
+select {
   cursor: pointer;
 }
 
-select {
+.player {
+  display: grid;
+  gap: 0.4rem;
+}
+
+select,
+input[type="number"] {
   box-sizing: border-box;
   width: 8rem;
+  padding-inline: 0.5rem;
   max-width: 100%;
 }
 
@@ -179,6 +191,12 @@ button:hover:enabled {
 .hint {
   color: var(--muted);
   font-size: 0.9rem;
+}
+
+/* What the player chosen above it does. */
+.player .hint {
+  margin: 0;
+  text-align: left;
 }
 
 /* Invisible until pointed at, but it takes the clicks of the whole column. */

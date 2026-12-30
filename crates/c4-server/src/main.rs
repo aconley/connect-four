@@ -12,12 +12,14 @@
 //! - The server listens on the loopback address only, so other machines cannot
 //!   reach it, and [`connection`] refuses pages from other sites.
 //! - Every message is parsed into a type that can hold nothing but columns,
-//!   names and switches ([`message::ClientMessage`]).
+//!   names, switches and a limited number of playouts ([`message::ClientMessage`]).
 //! - Each connection has at most one analysis running, and an earlier one is
 //!   cancelled.
 //! - Only the command line can say which program to run as an engine. The
 //!   browser sends a name, which must equal the name of one of those engines
 //!   and never becomes part of a command. No shell is involved.
+//!   Apart from those, the server only runs the Python of `trainer/`, once when it
+//!   starts, always with the same arguments ([`trained_net::find_onnx_runtime`]).
 //! - The page may only load what this server serves
 //!   ([`CONTENT_SECURITY_POLICY`]).
 
@@ -26,6 +28,7 @@ mod connection;
 mod engine;
 mod message;
 mod session;
+mod trained_net;
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -45,8 +48,9 @@ use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use crate::engine::EngineOption;
+use crate::engine::{Engine, EngineOption};
 use crate::session::Settings;
+use crate::trained_net::TrainedNet;
 
 /// Tells the browser to load scripts, styles and images from this server only,
 /// to connect to nothing else, and not to show the page inside another one.
@@ -77,7 +81,19 @@ struct Cli {
     #[arg(long = "engine", value_name = "NAME=SPEC", value_parser = parse_engine)]
     engines: Vec<EngineOption>,
 
-    /// Time limit per engine move, in milliseconds.
+    /// The trained neural net to offer, an ONNX file, instead of `nets/more-games.onnx`.
+    #[arg(long, value_name = "FILE")]
+    net: Option<PathBuf>,
+
+    /// The library of Microsoft's ONNX Runtime, which runs the net.
+    ///
+    /// Without this, it is the one among the Python packages of `trainer/`. If there is none,
+    /// the page offers only the other engines.
+    #[arg(long, value_name = "FILE")]
+    onnx_runtime: Option<PathBuf>,
+
+    /// Time limit per engine move, in milliseconds. The neural net has a number of playouts
+    /// instead.
     #[arg(long, value_name = "MS", default_value_t = 1000)]
     movetime: u64,
 
@@ -96,34 +112,61 @@ fn parse_engine(text: &str) -> anyhow::Result<EngineOption> {
         .context("expected NAME=SPEC")?;
     Ok(EngineOption {
         name: name.to_owned(),
-        spec: spec.to_owned(),
+        description: "Added with --engine when the server was started.".to_owned(),
+        engine: Engine::Spec(spec.to_owned()),
     })
 }
 
-/// The built-in engines followed by `extra`. Fails if two share a name or one
-/// cannot start, so that a mistake shows up now and not in the middle of a
-/// game.
-fn all_engines(extra: Vec<EngineOption>) -> anyhow::Result<Vec<EngineOption>> {
+/// The built-in engines, followed by the levels of `net` and by `extra`. Fails
+/// if two share a name or one cannot start, so that a mistake shows up now and
+/// not in the middle of a game.
+fn all_engines(
+    net: Option<&TrainedNet>,
+    extra: Vec<EngineOption>,
+) -> anyhow::Result<Vec<EngineOption>> {
     // The page offers the first one as the opponent at the start.
     let mut engines: Vec<_> = BuiltInPlayer::all()
         .iter()
         .map(|player| EngineOption {
             name: player.name().to_owned(),
-            spec: player.name().to_owned(),
+            description: player.description(),
+            engine: Engine::Spec(player.name().to_owned()),
         })
         .collect();
-    for engine in extra {
+    engines.extend(net.into_iter().flat_map(TrainedNet::levels));
+    for option in extra {
         ensure!(
-            engines.iter().all(|other| other.name != engine.name),
+            engines.iter().all(|other| other.name != option.name),
             "two engines are named {:?}",
-            engine.name
+            option.name
         );
-        engine
+        option
+            .engine
             .build()
-            .with_context(|| format!("engine {:?}", engine.name))?;
-        engines.push(engine);
+            .with_context(|| format!("engine {:?}", option.name))?;
+        engines.push(option);
     }
     Ok(engines)
+}
+
+/// Loads the neural net in `file`, or the one in the repository. Without the library that runs
+/// it, which is among the Python packages of `trainer/`, there is no net, and a note says so.
+/// It is an error if the command line named a net or a library that cannot be used.
+fn load_net_if_runtime_found(
+    file: Option<PathBuf>,
+    onnx_runtime: Option<PathBuf>,
+) -> anyhow::Result<Option<TrainedNet>> {
+    let library = match onnx_runtime.map_or_else(trained_net::find_onnx_runtime, Ok) {
+        Ok(library) => library,
+        // Whoever names a net wants to play against it.
+        Err(error) if file.is_some() => return Err(error),
+        Err(error) => {
+            eprintln!("c4-server: the neural net is not among the engines: {error:#}");
+            return Ok(None);
+        }
+    };
+    let file = file.unwrap_or_else(|| PathBuf::from("nets/more-games.onnx"));
+    Ok(Some(TrainedNet::load(file, &library)?))
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -138,8 +181,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
+    let net = load_net_if_runtime_found(cli.net, cli.onnx_runtime)?;
     let settings = Settings {
-        engines: all_engines(cli.engines)?,
+        engines: all_engines(net.as_ref(), cli.engines)?,
+        net,
         limits: SearchLimits {
             move_time: Some(Duration::from_millis(cli.movetime)),
             depth: None,

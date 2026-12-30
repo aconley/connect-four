@@ -12,7 +12,7 @@
 //!
 //! | Message | Meaning |
 //! | --- | --- |
-//! | `{"type":"new_game","first":"human","second":{"engine":"greedy"}}` | Start a game, dropping the current one. Each player is `"human"` or an engine from `welcome` |
+//! | `{"type":"new_game","first":"human","second":{"engine":"greedy"}}` | Start a game, dropping the current one. Each player is `"human"`, an engine from `welcome`, or the neural net with a number of playouts, such as `{"net":{"playouts":300}}` |
 //! | `{"type":"play","column":"4"}` | Drop a piece for the human to move |
 //! | `{"type":"undo"}` | Go back to before the last move of a human |
 //! | `{"type":"analyze","on":true}` | Say from now on what each move is worth, also in later games, or with `false` stop. Needs a game |
@@ -24,8 +24,17 @@
 //! `welcome` is sent once, when the browser connects:
 //!
 //! ```json
-//! {"type":"welcome","engines":["greedy","random"]}
+//! {"type":"welcome",
+//!  "engines":[{"name":"random","description":"Plays any legal move at random."}],
+//!  "net":{"description":"The neural net.","max_playouts":10000}}
 //! ```
+//!
+//! - `engines` has the players to choose from by name, each with a sentence or two for the
+//!   person who chooses.
+//! - `net` is there if the browser can also choose the neural net with its own number of
+//!   playouts, from 1 to `max_playouts`, and `null` if the server has no net. In a playout,
+//!   the search looks at one more position. With a single one, the net plays the move that it
+//!   likes best, without a search.
 //!
 //! `state` follows every change to the game:
 //!
@@ -85,6 +94,8 @@
 //! An engine's move can arrive at any time, also between a message and its
 //! reply. The latest `state` is always the current one.
 
+use std::num::NonZeroU32;
+
 use c4_core::{Cell, Column, Side};
 use c4_players::{ChosenMove, ForcedResult};
 use serde::{Deserialize, Serialize};
@@ -129,6 +140,42 @@ pub enum PlayerChoice {
     Human,
     /// The engine with this name, one of those listed in `welcome`.
     Engine(String),
+    /// The neural net, with a number of playouts chosen at the browser.
+    Net {
+        /// How many positions it looks at for each move.
+        playouts: Playouts,
+    },
+}
+
+/// How many positions the neural net looks at for a move: from 1 to [`Playouts::MAX`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "NonZeroU32")]
+pub struct Playouts(NonZeroU32);
+
+impl Playouts {
+    /// The most that the browser can ask for, which takes a few seconds for each move.
+    pub const MAX: u32 = 10_000;
+
+    /// The number itself.
+    pub fn get(self) -> NonZeroU32 {
+        self.0
+    }
+}
+
+/// The number of playouts is larger than [`Playouts::MAX`].
+#[derive(Debug, thiserror::Error)]
+#[error("{0} playouts are too many; the most is {max}", max = Playouts::MAX)]
+pub struct TooManyPlayouts(NonZeroU32);
+
+impl TryFrom<NonZeroU32> for Playouts {
+    type Error = TooManyPlayouts;
+
+    fn try_from(number: NonZeroU32) -> Result<Self, TooManyPlayouts> {
+        if number.get() > Self::MAX {
+            return Err(TooManyPlayouts(number));
+        }
+        Ok(Self(number))
+    }
 }
 
 /// A message to the browser. See the [module documentation](self).
@@ -137,8 +184,10 @@ pub enum PlayerChoice {
 pub enum ServerMessage {
     /// What the server offers; sent once.
     Welcome {
-        /// The names of the engines.
-        engines: Vec<String>,
+        /// The engines that can be chosen by name.
+        engines: Vec<EngineInfo>,
+        /// What to know to choose the net's number of playouts, if there is a net.
+        net: Option<NetInfo>,
     },
     /// The whole state of the game.
     State(GameState),
@@ -147,6 +196,24 @@ pub enum ServerMessage {
         /// What went wrong.
         message: String,
     },
+}
+
+/// What the browser shows of an engine.
+#[derive(Debug, Serialize)]
+pub struct EngineInfo {
+    /// What to call it.
+    pub name: String,
+    /// What it does, for the person who chooses.
+    pub description: String,
+}
+
+/// What the browser shows of the neural net with a chosen number of playouts.
+#[derive(Debug, Serialize)]
+pub struct NetInfo {
+    /// What it does, for the person who chooses.
+    pub description: &'static str,
+    /// The most playouts to choose.
+    pub max_playouts: u32,
 }
 
 /// The whole state of a game, as the browser shows it.
@@ -238,6 +305,7 @@ mod tests {
     fn the_documented_messages_from_the_browser_parse() {
         for line in [
             r#"{"type":"new_game","first":"human","second":{"engine":"greedy"}}"#,
+            r#"{"type":"new_game","first":{"net":{"playouts":300}},"second":"human"}"#,
             r#"{"type":"play","column":"4"}"#,
             r#"{"type":"undo"}"#,
             r#"{"type":"analyze","on":true}"#,
@@ -250,12 +318,37 @@ mod tests {
     #[test]
     fn the_documented_welcome_is_what_is_sent() {
         let welcome = ServerMessage::Welcome {
-            engines: vec!["greedy".to_owned(), "random".to_owned()],
+            engines: vec![EngineInfo {
+                name: "random".to_owned(),
+                description: "Plays any legal move at random.".to_owned(),
+            }],
+            net: Some(NetInfo {
+                description: "The neural net.",
+                max_playouts: Playouts::MAX,
+            }),
         };
         assert_eq!(
             serde_json::to_string(&welcome).unwrap(),
-            r#"{"type":"welcome","engines":["greedy","random"]}"#
+            concat!(
+                r#"{"type":"welcome","#,
+                r#""engines":[{"name":"random","description":"Plays any legal move at random."}],"#,
+                r#""net":{"description":"The neural net.","max_playouts":10000}}"#,
+            )
         );
+    }
+
+    #[test]
+    fn playouts_out_of_range_are_refused() {
+        let parse = |number: &str| {
+            let player = format!(r#"{{"net":{{"playouts":{number}}}}}"#);
+            serde_json::from_str::<PlayerChoice>(&player)
+        };
+        for number in ["1", "10000"] {
+            assert!(parse(number).is_ok(), "{number}");
+        }
+        for number in ["0", "10001", "-1", "1.5", "\"5\"", "99999999999"] {
+            assert!(parse(number).is_err(), "{number}");
+        }
     }
 
     #[test]

@@ -2,8 +2,11 @@
 
 use std::error::Error;
 use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use c4_alphazero::{Evaluator, GameSearch};
+use c4_alphazero::{Evaluator, GameSearch, Judgment};
+use c4_core::Position;
 use c4_players::{ChosenMove, Evaluation, Game, Percent, Player, PlayerError, SearchLimits};
 
 /// Plays the way AlphaZero does: a tree search, guided by an [`Evaluator`] such as
@@ -18,7 +21,7 @@ use c4_players::{ChosenMove, Evaluation, Game, Percent, Player, PlayerError, Sea
 /// It makes no random choices: without a time limit, the same requests since the start of a
 /// game always get the same moves. With its move it says what score it expects, but it is never certain of a result.
 pub struct AlphaZeroPlayer<E> {
-    evaluator: E,
+    evaluator: StoppableEvaluator<E>,
     search: GameSearch,
 }
 
@@ -27,13 +30,16 @@ impl<E: Evaluator> AlphaZeroPlayer<E> {
     /// the one that it moves in.
     pub fn new(evaluator: E, simulations: NonZeroU32) -> Self {
         Self {
-            evaluator,
+            evaluator: StoppableEvaluator {
+                evaluator,
+                stop: Arc::default(),
+            },
             search: GameSearch::new(simulations),
         }
     }
 }
 
-impl<E: Evaluator<Error: Error>> Player for AlphaZeroPlayer<E> {
+impl<E: Evaluator<Error: Error + 'static>> Player for AlphaZeroPlayer<E> {
     fn name(&self) -> &str {
         "alphazero"
     }
@@ -42,6 +48,10 @@ impl<E: Evaluator<Error: Error>> Player for AlphaZeroPlayer<E> {
         // Otherwise the moves would depend on the games before.
         self.search.forget();
         Ok(())
+    }
+
+    fn stop_when(&mut self, stop: Arc<AtomicBool>) {
+        self.evaluator.stop = stop;
     }
 
     fn choose_move(
@@ -68,6 +78,35 @@ impl<E: Evaluator<Error: Error>> Player for AlphaZeroPlayer<E> {
     }
 }
 
+/// An evaluator that fails once it is told to stop, which ends the search that uses it.
+struct StoppableEvaluator<E> {
+    evaluator: E,
+    /// See [`Player::stop_when`].
+    stop: Arc<AtomicBool>,
+}
+
+/// Why there is no judgment.
+#[derive(Debug, thiserror::Error)]
+enum StoppableError<E> {
+    #[error("stopped")]
+    Stopped,
+    #[error(transparent)]
+    Evaluator(E),
+}
+
+impl<E: Evaluator> Evaluator for StoppableEvaluator<E> {
+    type Error = StoppableError<E::Error>;
+
+    fn evaluate(&mut self, positions: &[Position]) -> Result<Vec<Judgment>, Self::Error> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(StoppableError::Stopped);
+        }
+        self.evaluator
+            .evaluate(positions)
+            .map_err(StoppableError::Evaluator)
+    }
+}
+
 /// What `error` says, followed by what caused it.
 fn with_causes(error: &dyn Error) -> String {
     let mut text = error.to_string();
@@ -83,8 +122,7 @@ fn with_causes(error: &dyn Error) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use c4_alphazero::Judgment;
-    use c4_core::{Column, Position};
+    use c4_core::Column;
 
     use super::*;
 
@@ -164,6 +202,20 @@ mod tests {
             choose(&mut player),
             Err(PlayerError::Failed("it broke".to_owned()))
         );
+    }
+
+    #[test]
+    fn the_search_stops_when_nobody_waits_for_it() {
+        let mut player = player(u32::MAX, usize::MAX);
+        let stop = Arc::new(AtomicBool::new(false));
+        player.stop_when(Arc::clone(&stop));
+        let result = std::thread::scope(|scope| {
+            let search = scope.spawn(|| player.choose_move(&Game::new(), &SearchLimits::default()));
+            std::thread::sleep(Duration::from_millis(20));
+            stop.store(true, Ordering::Relaxed);
+            search.join().unwrap()
+        });
+        assert_eq!(result, Err(PlayerError::Failed("stopped".to_owned())));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 /** What the page says about a game, in words. */
 
 import type { GameState, Side } from "./messages";
-import { sideName } from "./names";
+import { engineName, sideName } from "./names";
 import { isComputing } from "./values";
 
 /** What the game is waiting for, or how it ended. */
@@ -43,7 +43,9 @@ function describeLastMove(game: GameState): string {
 /** `Red`, or `Red (greedy)` if an engine plays that side. */
 function describeSide({ players }: GameState, side: Side): string {
   const player = players[side];
-  return player === "human" ? sideName(side) : `${sideName(side)} (${player.engine})`;
+  return player === "human"
+    ? sideName(side)
+    : `${sideName(side)} (${engineName(player)})`;
 }
 
 function otherSide(side: Side): Side {

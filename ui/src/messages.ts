@@ -15,7 +15,13 @@ export interface Cell {
   row: number;
 }
 
-export type Player = "human" | { engine: string };
+/**
+ * Someone at the page, an engine from `welcome`, or the neural net with a number of
+ * playouts.
+ */
+export type Player = "human" | Engine;
+
+export type Engine = { engine: string } | { net: { playouts: number } };
 
 export interface NewGame {
   type: "new_game";
@@ -34,7 +40,21 @@ export type ClientMessage =
 /** What the server offers; sent once, on connecting. */
 export interface Welcome {
   type: "welcome";
-  engines: string[];
+  engines: EngineInfo[];
+  /** Set if the neural net can be chosen with its own number of playouts. */
+  net: NetInfo | null;
+}
+
+export interface EngineInfo {
+  name: string;
+  /** What it does, for the person who chooses. */
+  description: string;
+}
+
+export interface NetInfo {
+  /** What it does, for the person who chooses. */
+  description: string;
+  max_playouts: number;
 }
 
 /** The whole state of the game, sent after every change. */

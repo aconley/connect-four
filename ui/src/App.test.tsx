@@ -44,7 +44,11 @@ class FakeSocket extends EventTarget {
 
 const WELCOME: Welcome = {
   type: "welcome",
-  engines: ["greedy", "random"],
+  engines: [
+    { name: "greedy", description: "Wins if it can." },
+    { name: "random", description: "Plays any move." },
+  ],
+  net: { description: "Searches as you say.", max_playouts: 10000 },
 };
 
 /** A board with these pieces in columns 1, 2, …, and the other columns empty. */
@@ -117,6 +121,61 @@ test("the form starts the game that was set up", async () => {
   });
 });
 
+test("the form says what the chosen player does", async () => {
+  renderGame(state());
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", {
+      name: "Yellow (second)",
+      description: "Wins if it can.",
+    }),
+    "random",
+  );
+  screen.getByRole("combobox", {
+    name: "Yellow (second)",
+    description: "Plays any move.",
+  });
+  screen.getByRole("combobox", { name: "Red (first)", description: "" });
+  expect(screen.queryByText("Wins if it can.")).toBeNull();
+});
+
+test("the net can play with a chosen number of playouts", async () => {
+  const socket = renderGame(state());
+  await userEvent.selectOptions(screen.getByLabelText("Yellow (second)"), "net-custom");
+  screen.getByRole("combobox", { description: "Searches as you say." });
+  const playouts = screen.getByLabelText("Playouts");
+  await userEvent.clear(playouts);
+  await userEvent.type(playouts, "25");
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(socket.sent.at(-1)).toMatchObject({ second: { net: { playouts: 25 } } });
+});
+
+test.each(["", "0", "10001", "1.5"])(
+  "no game starts with %j playouts",
+  async (number) => {
+    const socket = renderGame(state());
+    await userEvent.selectOptions(screen.getByLabelText("Red (first)"), "net-custom");
+    const playouts = screen.getByLabelText("Playouts");
+    await userEvent.clear(playouts);
+    if (number) await userEvent.type(playouts, number);
+    const sent = socket.sent.length;
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(socket.sent).toHaveLength(sent);
+  },
+);
+
+test("without a net on the server, the form does not offer it", () => {
+  render(<App />);
+  lastSocket().receive({ ...WELCOME, net: null });
+  expect(screen.queryByRole("option", { name: "net-custom" })).toBeNull();
+});
+
+test("a net is called by its number of playouts", () => {
+  renderGame(state({ players: { first: "human", second: { net: { playouts: 300 } } } }));
+  expect(screen.getByRole("status").textContent).toBe(
+    "Yellow (net-300) played 4. Red to move.",
+  );
+});
+
 test("moves are listed by turn", () => {
   renderGame(state({ moves: played("4", "4", "3") }));
   const rows = within(screen.getByRole("table")).getAllByRole("row");
@@ -138,7 +197,10 @@ test("undo is disabled when there is nothing to undo", () => {
 
 test("an engine whose name has odd spacing can be chosen", async () => {
   render(<App />);
-  lastSocket().receive({ ...WELCOME, engines: ["my  engine"] });
+  lastSocket().receive({
+    ...WELCOME,
+    engines: [{ name: "my  engine", description: "" }],
+  });
   await userEvent.click(screen.getByRole("button", { name: "Start" }));
   expect(lastSocket().sent.at(-1)).toMatchObject({ second: { engine: "my  engine" } });
   await userEvent.selectOptions(screen.getByLabelText("Red (first)"), "my  engine");

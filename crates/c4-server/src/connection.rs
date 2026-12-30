@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::analysis::Analyst;
-use crate::message::{ClientMessage, ServerMessage};
+use crate::message::{ClientMessage, EngineInfo, NetInfo, Playouts, ServerMessage};
 use crate::session::{Session, Settings};
 
 /// The longest message accepted, in bytes. A real one is far shorter, and a
@@ -127,7 +127,19 @@ fn handle(
 
 fn welcome(settings: &Settings) -> ServerMessage {
     ServerMessage::Welcome {
-        engines: settings.engines.iter().map(|e| e.name.clone()).collect(),
+        engines: settings
+            .engines
+            .iter()
+            .map(|option| EngineInfo {
+                name: option.name.clone(),
+                description: option.description.clone(),
+            })
+            .collect(),
+        net: settings.net.is_some().then_some(NetInfo {
+            description: "The same neural net as pure-net, but with a user-selected search. In \
+                          each playout, it looks at one more position before it moves.",
+            max_playouts: Playouts::MAX,
+        }),
     }
 }
 

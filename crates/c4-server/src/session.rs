@@ -8,14 +8,17 @@ use c4_players::{ChosenMove, Evaluation, Game, PlayerError, SearchLimits};
 use c4_solver::Solver;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::engine::{Answer, EngineOption, EngineThread};
+use crate::engine::{Answer, Engine, EngineOption, EngineThread};
 use crate::message::{Analysis, GameSetup, GameState, PlayerChoice, Players, Status};
+use crate::trained_net::TrainedNet;
 
 /// The server's settings, the same for every game.
 pub struct Settings {
-    /// The engines the browser can choose from.
+    /// The engines the browser can choose by name.
     pub engines: Vec<EngineOption>,
-    /// The limits on each engine move.
+    /// The neural net, which the browser can also choose with its own number of playouts.
+    pub net: Option<TrainedNet>,
+    /// The limits on each engine move. The net has its number of playouts instead.
     pub limits: SearchLimits,
     /// The least time an engine takes over a move that follows an engine's, so
     /// that a person can follow a game between engines.
@@ -25,15 +28,22 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The engine that `choice` names, or `None` for a human.
-    fn engine_for(&self, choice: &PlayerChoice) -> anyhow::Result<Option<&EngineOption>> {
-        let PlayerChoice::Engine(name) = choice else {
-            return Ok(None);
+    /// The engine that `choice` asks for, or `None` for a human.
+    fn engine_for(&self, choice: &PlayerChoice) -> anyhow::Result<Option<Engine>> {
+        let engine = match choice {
+            PlayerChoice::Human => return Ok(None),
+            PlayerChoice::Engine(name) => {
+                let option = self.engines.iter().find(|option| option.name == *name);
+                let option =
+                    option.with_context(|| format!("there is no engine named {name:?}"))?;
+                option.engine.clone()
+            }
+            PlayerChoice::Net { playouts } => Engine::Net {
+                net: self.net.clone().context("there is no neural net")?,
+                playouts: playouts.get(),
+            },
         };
-        let engine = self.engines.iter().find(|engine| engine.name == *name);
-        engine
-            .map(Some)
-            .with_context(|| format!("there is no engine named {name:?}"))
+        Ok(Some(engine))
     }
 }
 
@@ -64,26 +74,30 @@ pub struct Session {
 /// Who plays a side.
 enum Seat {
     Human,
-    Engine { name: String, thread: EngineThread },
+    Engine {
+        /// The choice that put it here.
+        choice: PlayerChoice,
+        thread: EngineThread,
+    },
 }
 
 impl Session {
-    /// Starts the game described by `setup`, or fails if it names an engine
+    /// Starts the game described by `setup`, or fails if it asks for an engine
     /// that is not in `settings`.
     pub fn new(setup: GameSetup, settings: &Settings) -> anyhow::Result<Self> {
         // Look up both before starting either.
         let chosen = [
-            settings.engine_for(&setup.first)?,
-            settings.engine_for(&setup.second)?,
+            (settings.engine_for(&setup.first)?, setup.first),
+            (settings.engine_for(&setup.second)?, setup.second),
         ];
         let (answers_sender, answers) = mpsc::unbounded_channel();
-        let seats = chosen.map(|engine| match engine {
+        let seats = chosen.map(|(engine, choice)| match engine {
             None => Seat::Human,
             Some(engine) => {
                 let sender = answers_sender.clone();
                 Seat::Engine {
-                    name: engine.name.clone(),
-                    thread: EngineThread::start(engine.clone(), settings.limits, sender),
+                    choice,
+                    thread: EngineThread::start(engine, settings.limits, sender),
                 }
             }
         });
@@ -254,7 +268,7 @@ impl Seat {
     fn choice(&self) -> PlayerChoice {
         match self {
             Self::Human => PlayerChoice::Human,
-            Self::Engine { name, .. } => PlayerChoice::Engine(name.clone()),
+            Self::Engine { choice, .. } => choice.clone(),
         }
     }
 }

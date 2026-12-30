@@ -18,8 +18,10 @@ import argparse
 import logging
 from pathlib import Path
 
+import onnx_ir
 import torch
 from c4_rust import COLUMNS, INPUT_PLANES, ROWS
+from onnx_ir.passes.common import ClearMetadataAndDocStringPass
 from torch import Tensor, nn
 
 from c4_trainer.net import PositionNet
@@ -61,7 +63,10 @@ def export_net(net: PositionNet, path: Path) -> None:
     )
     net.train(was_training)
     assert program is not None
-    program.save(path, external_data=False)
+    # PyTorch notes for each step where in our code it comes from, with the full paths of the
+    # files on this computer. They would tell everyone who gets the net the user's name.
+    ClearMetadataAndDocStringPass()(program.model)
+    onnx_ir.save(program.model, path)
 
 
 def main() -> None:

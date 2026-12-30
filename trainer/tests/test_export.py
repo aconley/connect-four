@@ -54,6 +54,14 @@ def test_exported_net_gives_the_same_answers(
     np.testing.assert_allclose(result, expected.result.softmax(dim=1).numpy(), atol=1e-5)
 
 
+def test_the_file_does_not_say_where_it_was_made(tmp_path: Path) -> None:
+    path = tmp_path / "net.onnx"
+    export_net(ConvolutionalNet(channels=8, blocks=1), path)
+    contents = path.read_bytes()
+    assert str(Path(__file__).parents[1]).encode() not in contents
+    assert b".py" not in contents
+
+
 @pytest.mark.parametrize("training", [True, False])
 def test_exporting_leaves_the_training_mode(training: bool, tmp_path: Path) -> None:
     net = ConvolutionalNet(channels=8, blocks=1).train(training)

@@ -10,8 +10,9 @@ dependencies = [
     "numpy>=2.5",
     "pydantic>=2.14",
     "torch>=2.15",
-    # PyTorch needs these two to export a net.
+    # PyTorch needs these to export a net.
     "onnx>=1.23",
+    "onnx-ir>=1.2",
     "onnxscript>=0.7",
 ]
 

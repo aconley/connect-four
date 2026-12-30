@@ -187,7 +187,24 @@ Such runs compared how much search self-play needs. The table shows how often th
 
 In `lower-rate` and `more-search`, the learning rate also falls after round 100. With Gumbel search, 16 simulations teach a net about as much as 100. Four times as many games, which also means four times as much training in each round, then helped more than four times as much search. Each of these is a single run, so small differences may be chance.
 
-The net can also have another design. `transformer` is like `more-games`, but its net is a transformer, in which every cell can look at the whole board at once. `larger-net` has an ordinary net that is slower than that transformer, for comparison.
+The net can also have another design. `transformer` is like `more-games`, but its net is a transformer, in which every cell can look at the whole board at once. `larger-net` has an ordinary net that is slower than that transformer, for comparison. Averages over rounds 71 to 100, where all three played the same number of games:
+
+| Settings | Net alone | With 100 simulations | Best possible move, net alone | Minutes for 100 rounds |
+| --- | --- | --- | --- | --- |
+| `more-games` | 97.3% | 99.2% | 88.8% | 37 |
+| `larger-net` | 97.8% | 99.2% | 89.3% | 86 |
+| `transformer` | 97.6% | 99.0% | 91.6% | 97 |
+
+A tournament between the last nets of four runs, with 20 and 100 ms per move, chose the one to keep. The scores count a draw as half a win:
+
+| Net | Against the other nets | Against `hard` |
+| --- | --- | --- |
+| `more-games` | 54% | 72% |
+| `larger-net` | 53% | 71% |
+| `transformer` | 47% | 71% |
+| `more-search` | 46% | 73% |
+
+`more-games` and `larger-net` are equally strong as far as 480 games each against the other nets can show, and `more-games` is the smaller and faster one. Its net after 200 rounds is in the repository, in `nets/more-games.onnx`.
 
 This copies the run to `trainer/runs/first`, also while it is still going:
 

@@ -58,27 +58,6 @@ pub struct SearchResult {
     pub value: f32,
 }
 
-/// Finds the best move in `position`, in which the game must not be over. Fails if the
-/// evaluator does.
-///
-/// It looks at the clock before every simulation, and ends the search early once `deadline`
-/// has passed, but not before it has looked at one move, so that there is a result. Gumbel
-/// search plans ahead how to use its simulations, so ending it early makes it worse than a
-/// search with fewer; PUCT doesn't mind.
-pub fn search_position<E: Evaluator>(
-    position: Position,
-    settings: &SearchSettings,
-    evaluator: &mut E,
-    deadline: Deadline,
-) -> Result<SearchResult, E::Error> {
-    let mut search = TreeSearch::new(position, settings);
-    while let Some(leaf) = search.next_leaf_before(deadline) {
-        let judgments = judge(std::slice::from_ref(&leaf), evaluator)?;
-        search.expand(&judgments[0]);
-    }
-    Ok(search.result())
-}
-
 /// Finds the best move in each of `positions`, in which the game must not be over, and
 /// returns the results in the same order. The searches run side by side and share batches
 /// for the evaluator. The same answers of the evaluator always give the same results. Fails
@@ -150,7 +129,7 @@ pub(crate) fn place_of_best(scores: impl Iterator<Item = (usize, f32)>) -> Optio
 pub(crate) struct TreeSearch {
     tree: Tree,
     rule: Box<dyn SelectionRule>,
-    /// Including the first, which only judges the position itself.
+    /// Including the one that only judges the position itself, if that is still to be done.
     simulations_left: u32,
 }
 
@@ -162,7 +141,7 @@ impl TreeSearch {
             SearchMethod::Puct => Box::new(PuctRule::new()),
             SearchMethod::Gumbel => Box::new(GumbelRule::new(simulations)),
         };
-        Self::with_rule(position, rule, simulations)
+        Self::with_tree(Tree::new(position), rule, simulations)
     }
 
     /// A search for a move in self-play, from `position`, in which the game must not be over.
@@ -178,14 +157,21 @@ impl TreeSearch {
             SearchMethod::Puct => Box::new(PuctRule::exploring(rng)),
             SearchMethod::Gumbel => Box::new(GumbelRule::exploring(simulations, rng)),
         };
-        Self::with_rule(position, rule, simulations)
+        Self::with_tree(Tree::new(position), rule, simulations)
     }
 
-    fn with_rule(position: Position, rule: Box<dyn SelectionRule>, simulations: u32) -> Self {
+    /// A search for the best move at the root of `tree`, which may have grown before. It runs
+    /// `simulations` more.
+    ///
+    /// If it has grown, `rule` must be one that can go on with any tree: [`PuctRule::new`].
+    /// The others prepare the search when the root is judged, which doesn't happen again.
+    pub(crate) fn with_tree(tree: Tree, rule: Box<dyn SelectionRule>, simulations: u32) -> Self {
+        // One more, to judge the position itself, unless that has been done.
+        let root_is_new = tree.children(ROOT).is_empty();
         Self {
-            tree: Tree::new(position),
+            tree,
             rule,
-            simulations_left: simulations.saturating_add(1),
+            simulations_left: simulations.saturating_add(u32::from(root_is_new)),
         }
     }
 
@@ -197,10 +183,10 @@ impl TreeSearch {
 
     /// Like [`next_leaf`](Self::next_leaf), but the search is also done once `deadline` has
     /// passed and it has looked at one move.
-    fn next_leaf_before(&mut self, deadline: Deadline) -> Option<Position> {
+    pub(crate) fn next_leaf_before(&mut self, deadline: Deadline) -> Option<Position> {
         while self.simulations_left > 0 {
-            // The first simulation only judges the position itself. The second is the first
-            // to look at a move, and without one there would be no result.
+            // The first simulation of a tree only judges the position itself. The second is
+            // the first to look at a move, and without one there would be no result.
             if self.tree.node(ROOT).visits >= 2 && deadline.has_passed() {
                 return None;
             }
@@ -229,12 +215,16 @@ impl TreeSearch {
     pub(crate) fn result(&self) -> SearchResult {
         self.rule.result(&self.tree)
     }
+
+    /// The tree that the search has grown.
+    pub(crate) fn into_tree(self) -> Tree {
+        self.tree
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::time::{Duration, Instant};
 
     use c4_solver::{Score, Solver};
     use c4_test_positions::{position, position_with};
@@ -348,42 +338,6 @@ mod tests {
                 assert_eq!(judged.get(), simulations + 1, "{method:?}");
             }
         }
-    }
-
-    #[test]
-    fn a_search_that_is_out_of_time_has_looked_at_one_move() {
-        for method in METHODS {
-            let judged = Cell::new(0);
-            let mut evaluator = JudgeWith(|position: &Position| {
-                judged.set(judged.get() + 1);
-                let mut judgment = no_idea(position);
-                judgment.policy_logits[5] = 4.0;
-                judgment
-            });
-            let Ok(result) = search_position(
-                Position::new(),
-                &settings(method, /*simulations=*/ 1000),
-                &mut evaluator,
-                Deadline::At(Instant::now()),
-            );
-            assert_eq!(judged.get(), 2, "{method:?}");
-            // The only move that it had time for is the most promising one.
-            assert_eq!(result.column.to_string(), "6", "{method:?}");
-            assert_eq!(result.value, 0.0, "{method:?}");
-        }
-    }
-
-    #[test]
-    fn a_search_also_runs_out_of_time_when_all_games_have_ended() {
-        // Only the top of column 1 is empty, so the second simulation and all later ones end
-        // in a full board, and nothing needs judging any more.
-        let position = position("65617356615221567642233737747314144542532");
-        let settings = settings(SearchMethod::Puct, /*simulations=*/ u32::MAX);
-        let deadline = Deadline::after(Duration::from_millis(10));
-        let Ok(result) = search_position(position, &settings, &mut JudgeWith(no_idea), deadline);
-        assert_eq!(result.column.to_string(), "1");
-        // All its simulations would take many minutes.
-        assert!(deadline.has_passed());
     }
 
     #[test]

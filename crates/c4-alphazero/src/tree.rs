@@ -18,6 +18,7 @@ const FIRST_CAPACITY: usize = 256;
 /// its `column` means nothing.
 ///
 /// Most of the time of a search goes into reading nodes from memory, so they are kept small.
+#[derive(Clone)]
 pub(crate) struct Node {
     pub(crate) column: Column,
     /// How promising the evaluator found the move, as a probability.
@@ -99,6 +100,53 @@ impl Tree {
         }
     }
 
+    /// The part of the tree from `position` on, as a tree of its own. `None` if `position` is
+    /// not in this tree, or more than two moves after its root.
+    pub(crate) fn into_subtree(self, position: Position) -> Option<Self> {
+        let new_root = self.find(position)?;
+        if new_root == ROOT {
+            return Some(self);
+        }
+        // Copies the nodes level by level. A node that has been copied still says where its
+        // children are in the old tree, until its turn comes: then they are copied to the end,
+        // and it gets their new place.
+        let mut nodes = Vec::with_capacity(FIRST_CAPACITY);
+        nodes.push(self.nodes[new_root].clone());
+        let mut next = 0;
+        while next < nodes.len() {
+            let children = nodes[next].children();
+            nodes[next].first_child = node_index(nodes.len());
+            nodes.extend_from_slice(&self.nodes[children]);
+            next += 1;
+        }
+        Some(Self {
+            root_position: position,
+            nodes,
+            path: self.path,
+            leaf: position,
+        })
+    }
+
+    /// The node of `position`, if it is at most two moves after the root.
+    fn find(&self, position: Position) -> Option<usize> {
+        if self.root_position == position {
+            return Some(ROOT);
+        }
+        for child in self.nodes[ROOT].children() {
+            let after_move = self.root_position.after(self.nodes[child].column);
+            if after_move == position {
+                return Some(child);
+            }
+            let mut replies = self.nodes[child].children();
+            let found =
+                replies.find(|&reply| after_move.after(self.nodes[reply].column) == position);
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
     pub(crate) fn node(&self, node: usize) -> &Node {
         &self.nodes[node]
     }
@@ -157,7 +205,7 @@ impl Tree {
             .collect();
         let priors = softmax(&logits);
 
-        let first_child = u32::try_from(self.nodes.len()).expect("no tree gets that large");
+        let first_child = node_index(self.nodes.len());
         let children = columns.iter().zip(priors).zip(logits);
         self.nodes
             .extend(children.map(|((&column, prior), logit)| Node::new(column, prior, logit)));
@@ -182,6 +230,11 @@ impl Tree {
             value = -value;
         }
     }
+}
+
+/// `index` as a [`Node`] stores it.
+fn node_index(index: usize) -> u32 {
+    u32::try_from(index).expect("no tree gets that large")
 }
 
 /// Probabilities that add up to 1, in proportion to the exponentials of `logits`.
@@ -301,5 +354,102 @@ mod tests {
         assert_eq!(tree.children(ROOT)[3].average_value(), -0.5);
         // The root's value is for the side that is not to move. It has two visits.
         assert_eq!(tree.node(ROOT).average_value(), 0.25);
+    }
+
+    /// What is left of a small tree of the empty board after `moves`. Column 4 has been
+    /// visited four times there: itself, and then its replies in columns 1 to 3.
+    fn small_subtree_after(moves: &str) -> Tree {
+        let visited = [(3, 0.0), (3, 0.5), (0, 0.0), (3, -0.5), (3, 1.0)];
+        let tree = test_trees::tree_of(test_trees::EVEN, 0.0, &visited);
+        tree.into_subtree(position(moves)).unwrap()
+    }
+
+    #[test]
+    fn the_new_root_keeps_its_visits_and_its_value() {
+        let subtree = small_subtree_after("4");
+        assert_eq!(subtree.node(ROOT).visits, 4);
+        assert_eq!(subtree.node(ROOT).average_value(), 0.25);
+    }
+
+    #[test]
+    fn the_children_of_the_new_root_keep_their_visits_and_values() {
+        let subtree = small_subtree_after("4");
+        let replies = subtree.children(ROOT);
+        let visits: Vec<u32> = replies.iter().map(|reply| reply.visits).collect();
+        assert_eq!(visits, [1, 1, 1, 0, 0, 0, 0]);
+        // For the opponent, who made the replies.
+        assert_eq!(replies[0].average_value(), -0.5);
+        assert_eq!(replies[1].average_value(), 0.5);
+        assert_eq!(replies[2].average_value(), -1.0);
+    }
+
+    #[test]
+    fn a_subtree_can_start_two_moves_after_the_root() {
+        let subtree = small_subtree_after("42");
+        assert_eq!(subtree.node(ROOT).visits, 1);
+        assert_eq!(subtree.children(ROOT).len(), 7);
+    }
+
+    #[test]
+    fn a_subtree_can_start_at_a_position_without_visits() {
+        let subtree = small_subtree_after("47");
+        assert_eq!(subtree.node(ROOT).visits, 0);
+        assert!(subtree.children(ROOT).is_empty());
+    }
+
+    /// A tree of `simulations` simulations, with something different in every node.
+    fn varied_tree(simulations: u32) -> Tree {
+        let mut tree = Tree::new(Position::new());
+        for simulation in 0..simulations {
+            // Always one of the first two moves, so that the tree gets deep.
+            let leaf = tree.find_leaf(|tree, parent| tree.node(parent).visits as usize % 2);
+            if leaf.is_some() {
+                let judgment = Judgment {
+                    policy_logits: std::array::from_fn(|column| {
+                        ((simulation as usize + column) % 5) as f32
+                    }),
+                    value: (simulation % 9) as f32 / 9.0 - 0.5,
+                };
+                tree.expand(&judgment);
+            }
+        }
+        tree
+    }
+
+    /// Checks that `node` of `tree` and `copy` of `copied` are the same, with all that follows.
+    fn assert_same_below(tree: &Tree, node: usize, copied: &Tree, copy: usize) {
+        let (original, copied_node) = (tree.node(node), copied.node(copy));
+        assert_eq!(copied_node.column, original.column);
+        assert_eq!(copied_node.prior, original.prior);
+        assert_eq!(copied_node.policy_logit, original.policy_logit);
+        assert_eq!(copied_node.visits, original.visits);
+        assert_eq!(copied_node.total_value, original.total_value);
+        assert_eq!(copied_node.judged_value, original.judged_value);
+        assert_eq!(copied_node.child_count, original.child_count);
+        for (child, child_copy) in original.children().zip(copied_node.children()) {
+            assert_same_below(tree, child, copied, child_copy);
+        }
+    }
+
+    #[test]
+    fn a_subtree_is_the_same_as_that_part_of_the_tree() {
+        for moves in ["", "1", "2", "11", "21", "22"] {
+            let tree = varied_tree(500);
+            let position = position(moves);
+            let node = tree.find(position).unwrap();
+            assert!(tree.node(node).visits > 10, "{moves}");
+            let subtree = varied_tree(500).into_subtree(position).unwrap();
+            assert_same_below(&tree, node, &subtree, ROOT);
+        }
+    }
+
+    #[test]
+    fn a_position_outside_of_the_tree_has_no_subtree() {
+        let visited = [(3, 0.0), (3, 0.5)];
+        // No reply to column 1 has been added, and the last is three moves away.
+        for moves in ["11", "414"] {
+            let tree = test_trees::tree_of(test_trees::EVEN, 0.0, &visited);
+            assert!(tree.into_subtree(position(moves)).is_none(), "{moves}");
+        }
     }
 }

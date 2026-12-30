@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::num::NonZeroU32;
 
-use c4_alphazero::{Evaluator, SearchMethod, SearchSettings, search_position};
+use c4_alphazero::{Evaluator, GameSearch};
 use c4_players::{ChosenMove, Evaluation, Game, Percent, Player, PlayerError, SearchLimits};
 
 /// Plays the way AlphaZero does: a tree search, guided by an [`Evaluator`] such as
@@ -13,20 +13,22 @@ use c4_players::{ChosenMove, Evaluation, Game, Percent, Player, PlayerError, Sea
 /// checks between two positions. A limit on the depth has no effect, because the search looks
 /// much further ahead after some moves than after others.
 ///
-/// It makes no random choices: without a time limit, it always plays the same move in the same
-/// position. With its move it says what score it expects, but it is never certain of a result.
+/// What it has found out about the positions that can still come up, it keeps for its next move.
+///
+/// It makes no random choices: without a time limit, the same requests since the start of a
+/// game always get the same moves. With its move it says what score it expects, but it is never certain of a result.
 pub struct AlphaZeroPlayer<E> {
     evaluator: E,
-    simulations: NonZeroU32,
+    search: GameSearch,
 }
 
 impl<E: Evaluator> AlphaZeroPlayer<E> {
-    /// Creates a player that looks at up to `simulations` positions for each move, after the
-    /// one that it moves in.
+    /// Creates a player that looks at up to `simulations` more positions for each move, after
+    /// the one that it moves in.
     pub fn new(evaluator: E, simulations: NonZeroU32) -> Self {
         Self {
             evaluator,
-            simulations,
+            search: GameSearch::new(simulations),
         }
     }
 }
@@ -34,6 +36,12 @@ impl<E: Evaluator> AlphaZeroPlayer<E> {
 impl<E: Evaluator<Error: Error>> Player for AlphaZeroPlayer<E> {
     fn name(&self) -> &str {
         "alphazero"
+    }
+
+    fn new_game(&mut self) -> Result<(), PlayerError> {
+        // Otherwise the moves would depend on the games before.
+        self.search.forget();
+        Ok(())
     }
 
     fn choose_move(
@@ -46,12 +54,9 @@ impl<E: Evaluator<Error: Error>> Player for AlphaZeroPlayer<E> {
         if position.is_over() {
             return Err(PlayerError::GameOver);
         }
-        let settings = SearchSettings {
-            // Unlike Gumbel search, it can stop at any time.
-            method: SearchMethod::Puct,
-            simulations: self.simulations,
-        };
-        let found = search_position(position, &settings, &mut self.evaluator, deadline)
+        let found = self
+            .search
+            .best_move(position, &mut self.evaluator, deadline)
             .map_err(|error| PlayerError::Failed(with_causes(&error)))?;
         Ok(ChosenMove {
             column: found.column,
@@ -142,6 +147,23 @@ mod tests {
         let elapsed = start.elapsed();
         assert!(elapsed >= Duration::from_millis(20), "{elapsed:?}");
         assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    }
+
+    #[test]
+    fn a_position_is_not_judged_again_until_the_next_game() {
+        // Each request looks at one more move, and the first also at the position itself.
+        let mut player = player(/*simulations=*/ 1, /*remaining=*/ 4);
+        let choose = |player: &mut AlphaZeroPlayer<NoIdea>| {
+            player.choose_move(&Game::new(), &SearchLimits::default())
+        };
+        choose(&mut player).unwrap();
+        choose(&mut player).unwrap();
+        // One is left, but after this it needs two again.
+        player.new_game().unwrap();
+        assert_eq!(
+            choose(&mut player),
+            Err(PlayerError::Failed("it broke".to_owned()))
+        );
     }
 
     #[test]

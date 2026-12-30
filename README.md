@@ -211,7 +211,7 @@ This offers the net as `alphazero` on the page, which has to be built as in [Pla
 cargo run --release -p c4-server -- --engine "alphazero=cmd:target/release/c4-engine --net trainer/net.onnx --onnx-runtime '$(uv run --directory trainer python -m c4_trainer.onnx_runtime)'"
 ```
 
-It looks at up to 800 positions for each move, which takes about a third of a second on one core. `--simulations`, inside the quotes, changes that number.
+It looks at up to 800 more positions for each move, which takes about a third of a second on one core. `--simulations`, inside the quotes, changes that number. It keeps what it has found out about positions that can still come up for its next move.
 
 In a tournament, the players get the same time for each move. A high number of simulations lets the net use all of it. Don't set only `--depth` then, because the net ignores it:
 

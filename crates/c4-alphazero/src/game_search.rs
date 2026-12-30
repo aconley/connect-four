@@ -22,13 +22,26 @@
 
 use std::num::NonZeroU32;
 
-use c4_core::Position;
-use c4_players::Deadline;
+use c4_core::{Column, Position};
+use c4_players::{Deadline, ForcedResult};
 
 use crate::Evaluator;
-use crate::puct_rule::PuctRule;
-use crate::tree::Tree;
-use crate::tree_search::{SearchResult, TreeSearch, judge};
+use crate::puct_rule::{PuctRule, best_move};
+use crate::tree::{ROOT, Tree};
+use crate::tree_search::{TreeSearch, judge};
+
+/// The move that a [`GameSearch`] found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoundMove {
+    /// The move to play.
+    pub column: Column,
+    /// How the game will probably end after the move, for the side that makes it, from -1
+    /// for a sure loss to 1 for a sure win.
+    pub value: f32,
+    /// How the game ends for that side, if the search has seen it to the end for every move
+    /// that could matter. The end may come sooner than this says.
+    pub proven: Option<ForcedResult>,
+}
 
 /// Finds one player's moves in a game with the search of AlphaZero, and keeps what it has
 /// found out between them, as long as it can still come up in the game.
@@ -36,6 +49,9 @@ use crate::tree_search::{SearchResult, TreeSearch, judge};
 /// This is for playing, and always uses [PUCT](crate::SearchMethod::Puct), which can stop when
 /// the time is up. Self-play can use Gumbel search instead, which learns more from few
 /// simulations.
+///
+/// It also finds out which results are certain, and stops as soon as that of the position is.
+/// Only with a single simulation it doesn't, and plays the move that the evaluator likes best.
 pub struct GameSearch {
     simulations: NonZeroU32,
     /// That of the latest search. `None` before the first one.
@@ -65,12 +81,15 @@ impl GameSearch {
         position: Position,
         evaluator: &mut E,
         deadline: Deadline,
-    ) -> Result<SearchResult, E::Error> {
+    ) -> Result<FoundMove, E::Error> {
         let tree = self
             .tree
             .take()
             .and_then(|tree| tree.into_subtree(position))
-            .unwrap_or_else(|| Tree::new(position));
+            .unwrap_or_else(|| match self.simulations {
+                NonZeroU32::MIN => Tree::new(position),
+                _ => Tree::proving_results(position),
+            });
         // Unlike Gumbel search, which plans ahead how to use its simulations, PUCT can stop at
         // any time, and go on with a tree that has already grown.
         let rule = Box::new(PuctRule::new());
@@ -79,9 +98,19 @@ impl GameSearch {
             let judgments = judge(std::slice::from_ref(&leaf), evaluator)?;
             search.expand(&judgments[0]);
         }
-        let result = search.result();
-        self.tree = Some(search.into_tree());
-        Ok(result)
+        let tree = search.into_tree();
+        let best = best_move(&tree);
+        let found = FoundMove {
+            column: best.column,
+            value: best.value(),
+            // That of a node is for the side that moved there, so for the opponent here.
+            proven: tree
+                .node(ROOT)
+                .proven
+                .map(|result| result.for_opponent().as_forced_result()),
+        };
+        self.tree = Some(tree);
+        Ok(found)
     }
 
     /// Forgets everything, so that the next search doesn't depend on those before.
@@ -92,7 +121,7 @@ impl GameSearch {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use c4_core::Column;
     use c4_solver::{Score, Solver};
@@ -115,7 +144,7 @@ mod tests {
     }
 
     /// What `search` finds in `position`, and how many positions it had judged for it.
-    fn best_move(search: &mut GameSearch, position: Position) -> (SearchResult, u32) {
+    fn best_move(search: &mut GameSearch, position: Position) -> (FoundMove, u32) {
         let mut judged = 0;
         let mut evaluator = JudgeWith(|position: &Position| {
             judged += 1;
@@ -184,17 +213,72 @@ mod tests {
         assert_eq!(result.value, 0.0);
     }
 
+    /// What a search of up to `simulations` in the position after `moves` finds.
+    fn found_after(moves: &str, simulations: u32) -> FoundMove {
+        let mut search = game_search(simulations);
+        let Ok(found) = search.best_move(position(moves), &mut JudgeWith(no_idea), Deadline::Never);
+        found
+    }
+
     #[test]
-    fn a_search_also_runs_out_of_time_when_all_games_have_ended() {
-        // Only the top of column 1 is empty, so the second simulation and all later ones end
-        // in a full board, and nothing needs judging any more.
-        let position = position("65617356615221567642233737747314144542532");
-        let deadline = Deadline::after(Duration::from_millis(10));
-        let Ok(result) =
-            game_search(u32::MAX).best_move(position, &mut JudgeWith(no_idea), deadline);
-        assert_eq!(result.column.to_string(), "1");
-        // All its simulations would take many minutes.
-        assert!(deadline.has_passed());
+    fn a_win_with_the_next_piece_is_certain_at_once() {
+        // X has three in column 1.
+        let found = found_after("121212", /*simulations=*/ 2);
+        assert_eq!(found.column.to_string(), "1");
+        assert_eq!(found.value, 1.0);
+        assert_eq!(found.proven, Some(ForcedResult::Win { moves: 1 }));
+    }
+
+    #[test]
+    fn an_open_three_is_proven_to_lose() {
+        // X has 3, 4 and 5 in the bottom row, and O can block only one end.
+        let found = found_after("33445", /*simulations=*/ 500);
+        assert_eq!(found.value, -1.0);
+        assert_eq!(found.proven, Some(ForcedResult::Loss { moves: 1 }));
+    }
+
+    #[test]
+    fn a_move_that_loses_is_not_played_even_if_the_net_likes_it() {
+        // X has three in column 1, and O has to block there. The net wants column 6.
+        let mut search = game_search(10);
+        let (found, _) = best_move(&mut search, position("12121"));
+        assert_eq!(found.column.to_string(), "1");
+        assert_eq!(found.proven, None);
+    }
+
+    #[test]
+    fn a_single_simulation_plays_the_favorite_of_the_net() {
+        // The win in column 1 would need a look ahead.
+        let (found, _) = best_move(&mut game_search(1), position("121212"));
+        assert_eq!(found.column.to_string(), "6");
+        assert_eq!(found.proven, None);
+    }
+
+    #[test]
+    fn a_proven_win_stays_proven_and_comes_nearer() {
+        // X has 3 and 4 in the bottom row, and both sides of them are empty.
+        let start = position("3344");
+        for reply in Column::all() {
+            let mut search = game_search(500);
+            let (found, _) = best_move(&mut search, start);
+            assert_eq!(found.proven, Some(ForcedResult::Win { moves: 2 }));
+            let after_reply = start.after(found.column).after(reply);
+            let (next, judged) = best_move(&mut search, after_reply);
+            assert_eq!(next.proven, Some(ForcedResult::Win { moves: 1 }));
+            assert_eq!(judged, 0, "nothing was left to find out");
+            assert!(after_reply.after(next.column).is_over());
+        }
+    }
+
+    #[test]
+    fn a_search_that_is_certain_ends_early() {
+        let mut search = game_search(u32::MAX);
+        // Only the top of column 1 is empty, and it fills the board.
+        let start = position("65617356615221567642233737747314144542532");
+        let (found, judged) = best_move(&mut search, start);
+        assert_eq!(found.column.to_string(), "1");
+        assert_eq!(found.proven, Some(ForcedResult::Draw {}));
+        assert_eq!(judged, 1);
     }
 
     #[test]
@@ -236,6 +320,30 @@ mod tests {
                 if let (false, Some(reply)) = (position.is_over(), reply) {
                     position = position.after(reply);
                 }
+            }
+        }
+
+        #[test]
+        fn what_is_proven_is_true(position in position_with(20..42)) {
+            let solved = Solver::shared().scores_by_column(&position);
+            let best = solved.iter().flatten().copied().max().unwrap();
+            let Ok(found) = game_search(300).best_move(
+                position,
+                &mut JudgeWith(likes_column_6),
+                Deadline::Never,
+            );
+            let kind = std::mem::discriminant::<ForcedResult>;
+            if let Some(proven) = found.proven {
+                let truth = best.forced_result(&position);
+                prop_assert_eq!(kind(&proven), kind(&truth), "{:?}, {:?}", proven, truth);
+                let played = solved[found.column.index()].unwrap().forced_result(&position);
+                prop_assert_eq!(kind(&played), kind(&truth));
+                // The end can only be sooner than the search has found.
+                let moves = |result| match result {
+                    ForcedResult::Win { moves } | ForcedResult::Loss { moves } => moves,
+                    ForcedResult::Draw {} => 0,
+                };
+                prop_assert!(moves(proven) >= moves(truth), "{:?}, {:?}", proven, truth);
             }
         }
     }

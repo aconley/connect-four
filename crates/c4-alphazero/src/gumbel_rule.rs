@@ -155,7 +155,7 @@ impl SelectionRule for GumbelRule {
         SearchResult {
             column: children[best].column,
             policy,
-            value: children[best].average_value(),
+            value: children[best].value(),
         }
     }
 }
@@ -203,7 +203,7 @@ fn value_bonuses(tree: &Tree, parent: usize) -> MoveNumbers {
         .iter()
         .map(|child| match child.visits {
             0 => missing,
-            _ => child.average_value(),
+            _ => child.value(),
         })
         .collect();
     let lowest = values.iter().copied().fold(f32::INFINITY, f32::min);
@@ -232,7 +232,7 @@ fn missing_value(tree: &Tree, parent: usize) -> f32 {
             // A prior can be so small that it is rounded to 0.
             let prior = child.prior.max(f32::MIN_POSITIVE);
             priors += prior;
-            weighted_values += prior * child.average_value();
+            weighted_values += prior * child.value();
         }
     }
     let judged = tree.node(parent).judged_value;

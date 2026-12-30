@@ -19,7 +19,8 @@ use c4_players::{ChosenMove, Evaluation, Game, Percent, Player, PlayerError, Sea
 /// What it has found out about the positions that can still come up, it keeps for its next move.
 ///
 /// It makes no random choices: without a time limit, the same requests since the start of a
-/// game always get the same moves. With its move it says what score it expects, but it is never certain of a result.
+/// game always get the same moves. With its move it says what score it expects, or how the
+/// game ends, once it has seen that for certain.
 pub struct AlphaZeroPlayer<E> {
     evaluator: StoppableEvaluator<E>,
     search: GameSearch,
@@ -70,9 +71,12 @@ impl<E: Evaluator<Error: Error + 'static>> Player for AlphaZeroPlayer<E> {
             .map_err(|error| PlayerError::Failed(with_causes(&error)))?;
         Ok(ChosenMove {
             column: found.column,
-            evaluation: Evaluation::ExpectedScore {
-                // From -1..1 to 0..1.
-                percent: Percent::from_share((found.value + 1.0) / 2.0),
+            evaluation: match found.proven {
+                Some(result) => Evaluation::Certain(result),
+                None => Evaluation::ExpectedScore {
+                    // From -1..1 to 0..1.
+                    percent: Percent::from_share((found.value + 1.0) / 2.0),
+                },
             },
         })
     }
@@ -123,6 +127,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use c4_core::Column;
+    use c4_players::ForcedResult;
 
     use super::*;
 
@@ -159,16 +164,14 @@ mod tests {
     }
 
     #[test]
-    fn a_win_is_taken_and_expected() {
+    fn a_win_is_taken_and_certain() {
         let chosen = player(200, 1000)
             .choose_move(&game("121212"), &SearchLimits::default())
             .unwrap();
         assert_eq!(chosen.column.to_string(), "1");
         assert_eq!(
             chosen.evaluation,
-            Evaluation::ExpectedScore {
-                percent: Percent::from_share(1.0)
-            }
+            Evaluation::Certain(ForcedResult::Win { moves: 1 })
         );
     }
 

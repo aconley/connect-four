@@ -3,9 +3,10 @@
 use std::ops::Range;
 
 use arrayvec::ArrayVec;
-use c4_core::{Column, Outcome, Position};
+use c4_core::{Column, Position};
 
 use crate::Judgment;
+use crate::proven_result::ProvenResult;
 
 /// The index of the node that stands for the position that the search started from.
 pub(crate) const ROOT: usize = 0;
@@ -41,6 +42,8 @@ pub(crate) struct Node {
     first_child: u32,
     /// How many legal moves there are. 0 until the position has been judged.
     child_count: u8,
+    /// How the game ends from here for the side that made the move, if that is certain.
+    pub(crate) proven: Option<ProvenResult>,
 }
 
 impl Node {
@@ -54,12 +57,16 @@ impl Node {
             judged_value: 0.0,
             first_child: 0,
             child_count: 0,
+            proven: None,
         }
     }
 
-    /// The average value for the side that made the move, or 0 (a draw) before the first
-    /// visit.
-    pub(crate) fn average_value(&self) -> f32 {
+    /// The value for the side that made the move: the exact one if the result is proven, and
+    /// otherwise the average so far, or 0 (a draw) before the first visit.
+    pub(crate) fn value(&self) -> f32 {
+        if let Some(result) = self.proven {
+            return result.value();
+        }
         (self.total_value / f64::from(self.visits.max(1))) as f32
     }
 
@@ -82,10 +89,13 @@ pub(crate) struct Tree {
     path: Vec<usize>,
     /// The position at the end of `path`.
     leaf: Position,
+    /// Whether to look for results that are certain. If not, no node is ever proven.
+    proves_results: bool,
 }
 
 impl Tree {
-    /// A tree of only `root_position`, in which the game must not be over.
+    /// A tree of only `root_position`, in which the game must not be over. It doesn't look for
+    /// [proven results](crate::proven_result).
     pub(crate) fn new(root_position: Position) -> Self {
         let no_move = Column::all().next().expect("the board has columns");
         let mut nodes = Vec::with_capacity(FIRST_CAPACITY);
@@ -97,6 +107,15 @@ impl Tree {
             nodes,
             path: Vec::new(),
             leaf: root_position,
+            proves_results: false,
+        }
+    }
+
+    /// Like [`new`](Self::new), but the tree also finds out which results are certain.
+    pub(crate) fn proving_results(root_position: Position) -> Self {
+        Self {
+            proves_results: true,
+            ..Self::new(root_position)
         }
     }
 
@@ -124,6 +143,7 @@ impl Tree {
             nodes,
             path: self.path,
             leaf: position,
+            proves_results: self.proves_results,
         })
     }
 
@@ -165,10 +185,10 @@ impl Tree {
 
     /// Walks from the root to a position that has to be judged, and returns it.
     ///
-    /// If the walk ends in a finished game instead, backs up its result, which completes
-    /// the simulation, and returns `None`. `choose_child` says which way to go: it gets a
-    /// node with children, and returns the place of one of them among
-    /// [`children`](Self::children).
+    /// If the walk ends in a position whose result is certain instead, such as a finished game,
+    /// backs up that result, which completes the simulation, and returns `None`. `choose_child`
+    /// says which way to go: it gets a node with children, and returns the place of one of
+    /// them among [`children`](Self::children).
     pub(crate) fn find_leaf(
         &mut self,
         choose_child: impl Fn(&Self, usize) -> usize,
@@ -177,22 +197,20 @@ impl Tree {
         self.path.clear();
         self.path.push(ROOT);
         let mut node = ROOT;
-        while self.nodes[node].child_count > 0 {
+        while self.nodes[node].child_count > 0 && self.nodes[node].proven.is_none() {
             node = self.nodes[node].first_child as usize + choose_child(self, node);
             position = position.after(self.nodes[node].column);
             self.path.push(node);
         }
-        let Some(outcome) = position.outcome() else {
-            self.leaf = position;
-            return Some(position);
-        };
-        let value = match outcome {
-            // Only the side that has just moved can have won.
-            Outcome::Win(_) => 1.0,
-            Outcome::Draw => 0.0,
-        };
-        self.back_up(value);
-        None
+        let result = self.nodes[node]
+            .proven
+            .or_else(|| position.outcome().map(ProvenResult::of_finished_game));
+        if let Some(result) = result {
+            self.back_up(result.value());
+            return None;
+        }
+        self.leaf = position;
+        Some(position)
     }
 
     /// Adds the moves from the position that [`find_leaf`](Self::find_leaf) has just returned
@@ -214,9 +232,32 @@ impl Tree {
         self.nodes[node].first_child = first_child;
         self.nodes[node].child_count = columns.len() as u8;
         self.nodes[node].judged_value = judgment.value;
+        if self.proves_results {
+            // A game that ends with the next piece is found without a simulation for it.
+            let leaf = self.leaf;
+            for child in self.children_mut(node) {
+                let outcome = leaf.after(child.column).outcome();
+                child.proven = outcome.map(ProvenResult::of_finished_game);
+            }
+            self.prove_path();
+        }
         // The judgment is for the side to move, and a node's value is for the side that
         // moved there.
         self.back_up(-judgment.value);
+    }
+
+    /// Finds out which results on the path have become certain by the moves that were added at
+    /// its end.
+    fn prove_path(&mut self) {
+        for &node in self.path.iter().rev() {
+            let after_moves = self.children(node).iter().map(|child| child.proven);
+            let Some(result) = ProvenResult::from_moves(after_moves) else {
+                // Then nothing has changed for the positions before either.
+                return;
+            };
+            // It is for the side to move, and a node's is for the side that moved there.
+            self.nodes[node].proven = Some(result.for_opponent());
+        }
     }
 
     /// Counts a simulation at every node of its path. `value` is for the side that made the
@@ -224,6 +265,10 @@ impl Tree {
     fn back_up(&mut self, value: f32) {
         let mut value = value;
         for &node in self.path.iter().rev() {
+            // What was proven in this simulation is better than what it was judged to be.
+            if let Some(result) = self.nodes[node].proven {
+                value = result.value();
+            }
             self.nodes[node].visits += 1;
             self.nodes[node].total_value += f64::from(value);
             // The move before was made by the other side.
@@ -351,9 +396,9 @@ mod tests {
             tree.expand(&judgment);
         }
         // After the move into column 4, the opponent stands well there.
-        assert_eq!(tree.children(ROOT)[3].average_value(), -0.5);
+        assert_eq!(tree.children(ROOT)[3].value(), -0.5);
         // The root's value is for the side that is not to move. It has two visits.
-        assert_eq!(tree.node(ROOT).average_value(), 0.25);
+        assert_eq!(tree.node(ROOT).value(), 0.25);
     }
 
     /// What is left of a small tree of the empty board after `moves`. Column 4 has been
@@ -368,7 +413,7 @@ mod tests {
     fn the_new_root_keeps_its_visits_and_its_value() {
         let subtree = small_subtree_after("4");
         assert_eq!(subtree.node(ROOT).visits, 4);
-        assert_eq!(subtree.node(ROOT).average_value(), 0.25);
+        assert_eq!(subtree.node(ROOT).value(), 0.25);
     }
 
     #[test]
@@ -378,9 +423,9 @@ mod tests {
         let visits: Vec<u32> = replies.iter().map(|reply| reply.visits).collect();
         assert_eq!(visits, [1, 1, 1, 0, 0, 0, 0]);
         // For the opponent, who made the replies.
-        assert_eq!(replies[0].average_value(), -0.5);
-        assert_eq!(replies[1].average_value(), 0.5);
-        assert_eq!(replies[2].average_value(), -1.0);
+        assert_eq!(replies[0].value(), -0.5);
+        assert_eq!(replies[1].value(), 0.5);
+        assert_eq!(replies[2].value(), -1.0);
     }
 
     #[test]
@@ -397,9 +442,32 @@ mod tests {
         assert!(subtree.children(ROOT).is_empty());
     }
 
+    #[test]
+    fn a_proof_replaces_the_judgment_and_reaches_the_moves_before() {
+        // X has three in column 1, and O ignores that with its favorite, column 3.
+        let mut tree = Tree::proving_results(position("12121"));
+        for _ in 0..2 {
+            tree.find_leaf(|_, _| 2).unwrap();
+            // Wrongly finds that both sides stand well.
+            let judgment = Judgment {
+                policy_logits: [0.0; Column::COUNT],
+                value: 0.5,
+            };
+            tree.expand(&judgment);
+        }
+        let ignores = &tree.children(ROOT)[2];
+        // For O, who made the move. X still has to drop one piece.
+        assert_eq!(ignores.proven, Some(ProvenResult::Loss { pieces_left: 1 }));
+        assert_eq!(ignores.value(), -1.0);
+        // O has other moves, so nothing is proven for the position itself. For X, it got -0.5
+        // from the judgment and 1 from the proof.
+        assert_eq!(tree.node(ROOT).proven, None);
+        assert_eq!(tree.node(ROOT).value(), 0.25);
+    }
+
     /// A tree of `simulations` simulations, with something different in every node.
     fn varied_tree(simulations: u32) -> Tree {
-        let mut tree = Tree::new(Position::new());
+        let mut tree = Tree::proving_results(Position::new());
         for simulation in 0..simulations {
             // Always one of the first two moves, so that the tree gets deep.
             let leaf = tree.find_leaf(|tree, parent| tree.node(parent).visits as usize % 2);
@@ -426,6 +494,7 @@ mod tests {
         assert_eq!(copied_node.total_value, original.total_value);
         assert_eq!(copied_node.judged_value, original.judged_value);
         assert_eq!(copied_node.child_count, original.child_count);
+        assert_eq!(copied_node.proven, original.proven);
         for (child, child_copy) in original.children().zip(copied_node.children()) {
             assert_same_below(tree, child, copied, child_copy);
         }

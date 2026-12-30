@@ -21,11 +21,18 @@
 //! With few simulations this works less well. Seven moves that share 16 visits get about
 //! two each, which says little about which is best, and the net then learns from numbers
 //! that are mostly chance.
+//!
+//! In play, but not in self-play, the tree also knows some
+//! [results for certain](crate::proven_result). Then the search doesn't look at moves that
+//! lose any more, and doesn't play them as long as there is another. If it knows the result
+//! of the position itself, it plays the move that leads to it, however often it has looked at
+//! that: the quickest win that it knows, or the slowest loss.
 
 use c4_core::Column;
 use rand::Rng;
 use rand_distr::{Distribution, Exp1};
 
+use crate::proven_result::ProvenResult;
 use crate::tree::{Node, ROOT, Tree};
 use crate::tree_search::{SearchResult, SelectionRule, place_of_best};
 
@@ -77,16 +84,16 @@ impl SelectionRule for PuctRule {
 
     fn choose_child(&self, tree: &Tree, parent: usize) -> usize {
         let parent_visits = tree.node(parent).visits;
-        let score = |child: &Node| {
-            puct_score(
-                child.average_value(),
-                child.prior,
-                parent_visits,
-                child.visits,
-            )
-        };
-        let scores = tree.children(parent).iter().map(score);
-        place_of_best(scores.enumerate()).expect("a judged position has legal moves")
+        let score =
+            |child: &Node| puct_score(child.value(), child.prior, parent_visits, child.visits);
+        let scores = tree
+            .children(parent)
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| !is_lost(child))
+            .map(|(place, child)| (place, score(child)));
+        // If all moves lost, the result of `parent` would be known, and nobody would ask.
+        place_of_best(scores).expect("some move may still be good")
     }
 
     fn result(&self, tree: &Tree) -> SearchResult {
@@ -96,15 +103,47 @@ impl SelectionRule for PuctRule {
         for child in children {
             policy[child.column.index()] = child.visits as f32 / total as f32;
         }
-        let visits = children.iter().map(|child| child.visits as f32);
-        let most_visited =
-            place_of_best(visits.enumerate()).expect("a judged position has legal moves");
+        let best = best_move(tree);
         SearchResult {
-            column: children[most_visited].column,
+            column: best.column,
             policy,
-            value: children[most_visited].average_value(),
+            value: best.value(),
         }
     }
+}
+
+/// The move to play at the root of `tree`, which must have been judged.
+pub(crate) fn best_move(tree: &Tree) -> &Node {
+    let children = tree.children(ROOT);
+    if tree.node(ROOT).proven.is_some() {
+        return children
+            .iter()
+            .filter_map(|child| Some((child, child.proven?)))
+            .max_by_key(|(_, result)| result.desirability())
+            .map(|(child, _)| child)
+            .expect("a proven result comes from that of a move");
+    }
+    let candidates = children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| !is_lost(child));
+    // It can happen that all moves that were looked at are lost. Then the net has to say which
+    // of the others to play.
+    let none_visited = candidates.clone().all(|(_, child)| child.visits == 0);
+    let scores = candidates.map(|(place, child)| {
+        let score = if none_visited {
+            child.prior
+        } else {
+            child.visits as f32
+        };
+        (place, score)
+    });
+    &children[place_of_best(scores).expect("if all moves lost, the result would be proven")]
+}
+
+/// Whether the move to `node` certainly loses.
+fn is_lost(node: &Node) -> bool {
+    matches!(node.proven, Some(ProvenResult::Loss { .. }))
 }
 
 /// How much a move deserves the next simulation, by the formula in the
@@ -189,6 +228,22 @@ mod tests {
         // The policy is the share of the four visits. The one that judged the position itself
         // doesn't count.
         assert_eq!(result.policy, [0.25, 0.5, 0.0, 0.25, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn if_all_visited_moves_lose_the_most_promising_other_one_is_played() {
+        // X threatens to win in column 7. After any other move of O, it does.
+        let mut tree = Tree::proving_results(position("72727"));
+        let judgment = Judgment {
+            policy_logits: [0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0],
+            value: 0.0,
+        };
+        // Judges the position, and then its favorite, column 6.
+        for _ in 0..2 {
+            tree.find_leaf(|_, _| 5).unwrap();
+            tree.expand(&judgment);
+        }
+        assert_eq!(best_move(&tree).column.to_string(), "7");
     }
 
     #[test]

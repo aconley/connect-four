@@ -5,7 +5,7 @@
 //! that look best so far. It repeats one step, called a simulation:
 //!
 //! 1. **Select.** Walk down from the root, choosing a move at each position, until reaching
-//!    a position that is new to the tree.
+//!    a position that is new to the tree, or whose result is certain.
 //! 2. **Evaluate.** Ask the evaluator how good that position is, and how promising each move
 //!    from there looks. If the game is over, use its result instead.
 //! 3. **Back up.** Go back along the path to the root, and add the value to the average of
@@ -185,6 +185,10 @@ impl TreeSearch {
     /// passed and it has looked at one move.
     pub(crate) fn next_leaf_before(&mut self, deadline: Deadline) -> Option<Position> {
         while self.simulations_left > 0 {
+            // There is nothing left to find out.
+            if self.tree.node(ROOT).proven.is_some() {
+                return None;
+            }
             // The first simulation of a tree only judges the position itself. The second is
             // the first to look at a move, and without one there would be no result.
             if self.tree.node(ROOT).visits >= 2 && deadline.has_passed() {
@@ -225,6 +229,7 @@ impl TreeSearch {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::time::Duration;
 
     use c4_solver::{Score, Solver};
     use c4_test_positions::{position, position_with};
@@ -378,6 +383,22 @@ mod tests {
                 assert_eq!(result, search(position, &settings, judge), "{method:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_search_also_runs_out_of_time_when_all_games_have_ended() {
+        // Only the top of column 1 is empty, so the second simulation and all later ones end
+        // in a full board, and nothing needs judging any more.
+        let position = position("65617356615221567642233737747314144542532");
+        let deadline = Deadline::after(Duration::from_millis(10));
+        let settings = settings(SearchMethod::Puct, /*simulations=*/ u32::MAX);
+        let mut search = TreeSearch::new(position, &settings);
+        while let Some(leaf) = search.next_leaf_before(deadline) {
+            search.expand(&no_idea(&leaf));
+        }
+        assert_eq!(search.result().column.to_string(), "1");
+        // All its simulations would take many minutes.
+        assert!(deadline.has_passed());
     }
 
     #[test]

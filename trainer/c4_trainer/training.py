@@ -15,22 +15,20 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import torch
-from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
+from pydantic import PositiveFloat, PositiveInt
 from torch import Tensor
 from torch.nn import functional
 
 from c4_trainer.graphics_card import use_16_bits_if_cuda
 from c4_trainer.net import PositionNet
 from c4_trainer.self_play import Examples
+from c4_trainer.strict_settings import StrictSettings
 
 EMPTY_PLANE = 2
 
 
-class TrainingSettings(BaseModel):
+class TrainingSettings(StrictSettings):
     """How a net learns from the games."""
-
-    # Unknown names are errors, so that a misspelled setting is not just ignored.
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     # How many rounds of games to learn from: the latest ones.
     window: PositiveInt = 10
@@ -79,7 +77,7 @@ def train(
 
     Returns the average losses along the way.
     """
-    device = next(net.parameters()).device
+    device = net.device
     # All positions fit into the memory of a graphics card, and picking them there is fast.
     everything = _Batch(
         planes=_joined([examples.planes for examples in rounds]).to(device),

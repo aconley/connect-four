@@ -32,6 +32,7 @@ from typing import Any
 import torch
 from c4_rust import GradedPositions, Grades
 
+from c4_trainer.command_line import add_device_option
 from c4_trainer.config import Config, add_config_option
 from c4_trainer.grade import grade_net
 from c4_trainer.graphics_card import compile_if_cuda
@@ -208,7 +209,7 @@ def main() -> None:
     parser.add_argument(
         "--rounds", type=int, default=30, help="how many rounds to run in all (default: 30)"
     )
-    parser.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
+    add_device_option(parser)
     args = parser.parse_args()
     learn(args.folder, args.config, args.rounds, args.device)
 

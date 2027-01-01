@@ -14,6 +14,7 @@ from pathlib import Path
 
 import torch
 
+from c4_trainer.command_line import file_argument
 from c4_trainer.config import Config, add_config_option
 from c4_trainer.net import PositionNet
 from c4_trainer.replacing_files import replacing
@@ -56,7 +57,7 @@ def add_net_options(parser: argparse.ArgumentParser) -> None:
     add_config_option(group)
     group.add_argument(
         "--net",
-        type=_net_argument,
+        type=file_argument(load_net),
         metavar="FILE",
         help="a net that `c4_trainer.learn` saved",
     )
@@ -66,11 +67,3 @@ def chosen_net(args: argparse.Namespace) -> PositionNet:
     """The saved net of `--net`, or else a net with random weights, as `--config` says."""
     net: PositionNet | None = args.net
     return net if net is not None else args.config.create_net()
-
-
-def _net_argument(file: str) -> PositionNet:
-    """Reads the file for `argparse`, which shows only errors of its own type nicely."""
-    try:
-        return load_net(Path(file))
-    except (OSError, ValueError) as error:
-        raise argparse.ArgumentTypeError(f"cannot use {file}: {error}") from None

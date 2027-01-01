@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 from c4_trainer.convolutional_net import ConvolutionalNet
@@ -26,3 +27,10 @@ def test_the_net_goes_back_to_its_mode() -> None:
         with net_evaluator(net):
             assert not net.training
         assert net.training is training
+
+
+def test_the_net_goes_back_to_its_mode_after_an_error() -> None:
+    net = ConvolutionalNet(channels=8, blocks=1)
+    with pytest.raises(ValueError, match="broken"), net.playing():
+        raise ValueError("broken")
+    assert all(module.training for module in net.modules())

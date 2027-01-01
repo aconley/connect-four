@@ -8,6 +8,7 @@ import argparse
 
 from c4_rust import GradedPositions, Grades
 
+from c4_trainer.command_line import add_device_option
 from c4_trainer.net import PositionNet
 from c4_trainer.net_evaluator import net_evaluator
 from c4_trainer.saved_net import add_net_options, chosen_net
@@ -26,7 +27,7 @@ def main() -> None:
         description="Grade the moves of a net with random weights, or of a saved one."
     )
     add_net_options(parser)
-    parser.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
+    add_device_option(parser)
     parser.add_argument(
         "--simulations",
         type=int,

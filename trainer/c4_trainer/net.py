@@ -17,10 +17,14 @@ interface here. To add a design, write a module with a net (a subclass of
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import NamedTuple
 
-from pydantic import BaseModel, ConfigDict
+import torch
 from torch import Tensor, nn
+
+from c4_trainer.strict_settings import StrictSettings
 
 RESULTS = 3
 """Win, draw and loss, in this order."""
@@ -47,12 +51,28 @@ class PositionNet(nn.Module, ABC):
     def forward(self, planes: Tensor) -> NetOutput:
         """Judges a batch of positions, given as planes of shape (batch, 3, 6, 7)."""
 
+    @property
+    def device(self) -> torch.device:
+        """Where the weights are, such as on the CPU."""
+        return next(self.parameters()).device
 
-class NetSettings(BaseModel, ABC):
+    @contextmanager
+    def playing(self) -> Iterator[None]:
+        """For a `with` block in which the net is in the mode for playing.
+
+        Afterwards it is back in the mode that it was in.
+        """
+        was_training = self.training
+        # Batch normalization works differently in training.
+        self.eval()
+        try:
+            yield
+        finally:
+            self.train(was_training)
+
+
+class NetSettings(StrictSettings, ABC):
     """What a net of one design is made of."""
-
-    # Unknown names are errors, so that a misspelled setting is not just ignored.
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     @abstractmethod
     def create_net(self) -> PositionNet:

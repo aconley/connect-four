@@ -94,6 +94,22 @@ app = modal.App("c4-trainer", image=image)
 volume = modal.Volume.from_name("c4-runs", create_if_missing=True)
 
 
+def _run_on_card(module: str, config: str, *arguments: str) -> None:
+    """Prints which kind of card the container has, and runs `module` on it.
+
+    `config` is the file for `--config`, or empty for the defaults, and `arguments` are
+    the rest of its command line.
+    """
+    subprocess.run(["nvidia-smi", "--list-gpus"], check=True)
+    options = [f"--config={config}"] if config else []
+    # Modal's own Python runs this function, and the one with our packages the module.
+    subprocess.run(
+        [".venv/bin/python", "-m", module, *arguments, *options, "--device=cuda"],
+        cwd="/repo/trainer",
+        check=True,
+    )
+
+
 @app.function(
     gpu=GPUS,
     # In seconds. This limits what a forgotten run can cost, though the time may start
@@ -102,15 +118,7 @@ volume = modal.Volume.from_name("c4-runs", create_if_missing=True)
 )
 def run_grade(config: str) -> None:
     """Runs `c4_trainer.grade` in the container."""
-    # Prints which kind of card this is.
-    subprocess.run(["nvidia-smi", "--list-gpus"], check=True)
-    options = [f"--config={config}"] if config else []
-    # Modal's own Python runs this function, and the one with our packages the grading.
-    subprocess.run(
-        [".venv/bin/python", "-m", "c4_trainer.grade", *options, "--device=cuda"],
-        cwd="/repo/trainer",
-        check=True,
-    )
+    _run_on_card("c4_trainer.grade", config)
 
 
 @app.function(
@@ -124,18 +132,7 @@ def run_grade(config: str) -> None:
 )
 def run_learn(name: str, config: str, rounds: int) -> None:
     """Runs `c4_trainer.learn` in the container."""
-    # Prints which kind of card this is.
-    subprocess.run(["nvidia-smi", "--list-gpus"], check=True)
-    options = [f"--config={config}"] if config else []
-    # Modal's own Python runs this function, and the one with our packages the training.
-    subprocess.run(
-        [
-            *(".venv/bin/python", "-m", "c4_trainer.learn", f"{RUNS}/{name}"),
-            *(*options, f"--rounds={rounds}", "--device=cuda"),
-        ],
-        cwd="/repo/trainer",
-        check=True,
-    )
+    _run_on_card("c4_trainer.learn", config, f"{RUNS}/{name}", f"--rounds={rounds}")
 
 
 @app.local_entrypoint()

@@ -46,22 +46,21 @@ class _PlayingNet(nn.Module):
 
 def export_net(net: PositionNet, path: Path) -> None:
     """Writes `net` to `path`, replacing the file if it exists."""
-    was_training = net.training
-    # Batch normalization works differently in training.
-    playing_net = _PlayingNet(net).eval()
-    # The exporter runs the net once on an example, which must not be a batch of one
-    # for it to accept other sizes.
-    example = torch.zeros(2, INPUT_PLANES, ROWS, COLUMNS)
-    program = torch.onnx.export(
-        playing_net,
-        (example.to(next(net.parameters()).device),),
-        input_names=["planes"],
-        output_names=["policy", "result"],
-        dynamic_shapes=({0: torch.export.Dim("batch")},),
-        dynamo=True,
-        verbose=False,
-    )
-    net.train(was_training)
+    with net.playing():
+        # The wrapper has a mode of its own, which the exporter looks at.
+        playing_net = _PlayingNet(net).eval()
+        # The exporter runs the net once on an example, which must not be a batch of one
+        # for it to accept other sizes.
+        example = torch.zeros(2, INPUT_PLANES, ROWS, COLUMNS)
+        program = torch.onnx.export(
+            playing_net,
+            (example.to(net.device),),
+            input_names=["planes"],
+            output_names=["policy", "result"],
+            dynamic_shapes=({0: torch.export.Dim("batch")},),
+            dynamo=True,
+            verbose=False,
+        )
     assert program is not None
     # PyTorch notes for each step where in our code it comes from, with the full paths of the
     # files on this computer. They would tell everyone who gets the net the user's name.

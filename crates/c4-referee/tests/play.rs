@@ -58,9 +58,8 @@ fn resigning_and_end_of_input_are_reported_and_exit_cleanly() {
 #[cfg(unix)]
 #[test]
 fn an_opponent_failure_is_reported_as_one_and_the_human_wins() {
-    let dir = std::env::temp_dir().join(format!("c4-referee-play-dies-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let script = dir.join("dying-engine.sh");
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("dying-engine.sh");
     // Handshake and new game, then exit before the first move.
     std::fs::write(
         &script,
@@ -77,7 +76,6 @@ fn an_opponent_failure_is_reported_as_one_and_the_human_wins() {
     assert!(text.contains("Game ended early (player-failure)"), "{text}");
     assert!(text.contains("X (first) wins."), "{text}");
     assert!(!text.contains("abandoned"), "{text}");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

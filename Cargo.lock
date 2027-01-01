@@ -270,6 +270,7 @@ dependencies = [
  "serde_json",
  "shlex",
  "strum",
+ "tempfile",
  "thiserror",
  "wait-timeout",
 ]
@@ -302,6 +303,7 @@ dependencies = [
  "rand 0.10.5",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "tower-http",

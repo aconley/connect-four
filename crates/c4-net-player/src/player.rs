@@ -139,13 +139,20 @@ mod tests {
 
     #[derive(Debug, thiserror::Error)]
     #[error("it broke")]
-    struct Broken;
+    struct Broken(#[source] Cause);
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("no more positions")]
+    struct Cause;
 
     impl Evaluator for NoIdea {
         type Error = Broken;
 
         fn evaluate(&mut self, positions: &[Position]) -> Result<Vec<Judgment>, Broken> {
-            self.remaining = self.remaining.checked_sub(positions.len()).ok_or(Broken)?;
+            self.remaining = self
+                .remaining
+                .checked_sub(positions.len())
+                .ok_or(Broken(Cause))?;
             let judgment = Judgment {
                 policy_logits: [0.0; Column::COUNT],
                 value: 0.0,
@@ -159,8 +166,7 @@ mod tests {
     }
 
     fn game(moves: &str) -> Game {
-        let columns = moves.chars().map(|name| name.to_string().parse().unwrap());
-        Game::from_moves(columns).unwrap()
+        moves.parse().unwrap()
     }
 
     #[test]
@@ -203,7 +209,9 @@ mod tests {
         player.new_game().unwrap();
         assert_eq!(
             choose(&mut player),
-            Err(PlayerError::Failed("it broke".to_owned()))
+            Err(PlayerError::Failed(
+                "it broke: no more positions".to_owned()
+            ))
         );
     }
 
@@ -228,8 +236,13 @@ mod tests {
     }
 
     #[test]
-    fn a_net_that_breaks_down_is_a_failure() {
+    fn a_net_that_breaks_down_is_a_failure_with_its_causes() {
         let result = player(10, 5).choose_move(&Game::new(), &SearchLimits::default());
-        assert_eq!(result, Err(PlayerError::Failed("it broke".to_owned())));
+        assert_eq!(
+            result,
+            Err(PlayerError::Failed(
+                "it broke: no more positions".to_owned()
+            ))
+        );
     }
 }

@@ -22,7 +22,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 c4-test-positions = { path = "../c4-test-positions" }
-tempfile = "3"
+tempfile.workspace = true
 proptest.workspace = true
 
 [lints]

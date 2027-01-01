@@ -25,6 +25,7 @@ tokio = { version = "1", features = ["macros", "net", "rt", "sync"] }
 tower-http = { version = "0.7", features = ["fs", "set-header"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 tungstenite = "0.29"
 
 [lints]

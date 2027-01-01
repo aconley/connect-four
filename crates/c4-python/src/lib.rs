@@ -19,7 +19,6 @@ mod c4_rust {
         net_input, search_positions,
     };
     use c4_core::{Column, Position, Row};
-    use c4_players::Game;
     use c4_solver::{GradedPosition, MoveGrades, graded_positions};
     use numpy::{
         PyArray1, PyArray2, PyArray4, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
@@ -55,17 +54,13 @@ mod c4_rust {
     #[pymethods]
     impl GradedPositions {
         #[new]
-        fn new() -> PyResult<Self> {
+        fn new() -> Self {
             let graded = graded_positions();
-            let positions = graded
-                .iter()
-                .map(|graded| {
-                    let game = Game::from_moves(graded.moves.iter().copied())?;
-                    Ok(*game.position())
-                })
-                .collect::<Result<_, c4_core::IllegalMove>>()
-                .map_err(|error| PyValueError::new_err(error.to_string()))?;
-            Ok(Self { graded, positions })
+            let positions = graded.iter().map(|graded| *graded.game.position());
+            Self {
+                positions: positions.collect(),
+                graded,
+            }
         }
 
         /// What the net sees: an array of shape (positions, INPUT_PLANES, ROWS, COLUMNS).

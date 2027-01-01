@@ -17,6 +17,7 @@ c4-players = { path = "../c4-players" }
 c4-referee = { path = "../c4-referee" }
 c4-solver = { path = "../c4-solver" }
 clap.workspace = true
+rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

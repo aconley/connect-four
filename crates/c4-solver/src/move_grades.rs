@@ -29,7 +29,7 @@ impl MoveGrades {
             .fold(score, Score::max);
         // A win, a draw or a loss, ordered as scores are.
         let result = |score: Score| score.cmp(&Score::DRAW);
-        let stage = match graded.moves.len() {
+        let stage = match graded.game.moves().len() {
             ..16 => 0,
             16..28 => 1,
             _ => 2,
@@ -97,13 +97,26 @@ pub struct FullColumn(pub Column);
 
 #[cfg(test)]
 mod tests {
+    use c4_players::{Game, random_game};
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
     use super::*;
+
+    /// Some game of `pieces` moves that is not over.
+    fn random_unfinished_game(pieces: usize) -> Game {
+        let mut rng = StdRng::seed_from_u64(0);
+        std::iter::repeat_with(|| random_game(pieces, &mut rng))
+            .flatten()
+            .find(|game| !game.is_over())
+            .unwrap()
+    }
 
     /// A position with `pieces` pieces whose moves have these scores: `None` for a full
     /// column. Which moves led to it makes no difference to the grades.
     fn graded(pieces: usize, scores: [Option<i8>; 7]) -> GradedPosition {
         GradedPosition {
-            moves: vec![Column::from_index(0).unwrap(); pieces],
+            game: random_unfinished_game(pieces),
             scores: scores.map(|score| score.map(|number| Score::try_from(number).unwrap())),
         }
     }

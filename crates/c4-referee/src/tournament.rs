@@ -1,6 +1,8 @@
 //! Tournaments in which every player meets every other.
 
-use c4_players::{Game, Player, RandomPlayer, SearchLimits};
+use c4_players::{Game, Player, SearchLimits, random_game};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 
 use crate::rating::{PairResult, elo_ratings};
 use crate::runner::run_series;
@@ -99,18 +101,8 @@ fn random_openings(count: u32, moves: usize, seed: u64) -> Vec<Game> {
     // `random` with the same seed would repeat the moves of the opening. The
     // constant is arbitrary.
     const OPENINGS_STREAM: u64 = 0x6f70_656e_696e_6773;
-    let mut random = RandomPlayer::new(seed ^ OPENINGS_STREAM);
+    let mut rng = StdRng::seed_from_u64(seed ^ OPENINGS_STREAM);
     (0..count)
-        .map(|_| {
-            let mut game = Game::new();
-            for _ in 0..moves {
-                let column = random
-                    .choose_move(&game, &SearchLimits::default())
-                    .expect("a game this short is not over")
-                    .column;
-                game.play(column).expect("random moves are legal");
-            }
-            game
-        })
+        .map(|_| random_game(moves, &mut rng).expect("a game this short is not over"))
         .collect()
 }

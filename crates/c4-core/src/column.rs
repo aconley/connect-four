@@ -43,6 +43,12 @@ impl Column {
         (0..Self::COUNT as u8).map(Self)
     }
 
+    /// How many columns away the middle one is: 0 for `4`, and 3 for `1` and `7`.
+    #[inline]
+    pub const fn distance_from_center(self) -> usize {
+        self.index().abs_diff(Self::COUNT / 2)
+    }
+
     /// The column in the same place seen from the other side: `1` and `7` swap.
     #[inline]
     pub(crate) const fn mirrored(self) -> Self {
@@ -106,6 +112,12 @@ mod tests {
     fn all_yields_every_column_from_the_left() {
         let indices: Vec<usize> = Column::all().map(Column::index).collect();
         assert_eq!(indices, (0..7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_distance_from_the_center_is_the_same_on_both_sides() {
+        let distances: Vec<usize> = Column::all().map(Column::distance_from_center).collect();
+        assert_eq!(distances, [3, 2, 1, 0, 1, 2, 3]);
     }
 
     #[test]

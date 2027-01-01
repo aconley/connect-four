@@ -1,4 +1,4 @@
-use c4_core::{Column, Outcome, Position};
+use c4_core::Column;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::IteratorRandom;
@@ -22,14 +22,6 @@ impl GreedyPlayer {
     }
 }
 
-/// A move with which the side to move in `position` wins at once, if there is one.
-fn winning_move(position: &Position) -> Option<Column> {
-    let win = Some(Outcome::Win(position.to_move()));
-    position
-        .legal_moves()
-        .find(|&column| position.after(column).outcome() == win)
-}
-
 impl Player for GreedyPlayer {
     fn name(&self) -> &str {
         "greedy"
@@ -41,22 +33,24 @@ impl Player for GreedyPlayer {
         _limits: &SearchLimits,
     ) -> Result<ChosenMove, PlayerError> {
         let position = game.position();
-        if let Some(column) = winning_move(position) {
+        if let Some(column) = position.winning_moves().next() {
             return Ok(ChosenMove::without_evaluation(column));
         }
         let mut candidates: Vec<Column> = position
             .legal_moves()
-            .filter(|&column| winning_move(&position.after(column)).is_none())
+            .filter(|&column| position.after(column).winning_moves().next().is_none())
             .collect();
         // Every move loses, but one of them has to be played.
         if candidates.is_empty() {
             candidates = position.legal_moves().collect();
         }
-        let from_center = |column: &Column| column.index().abs_diff(Column::COUNT / 2);
-        let nearest = candidates.iter().map(from_center).min();
+        let nearest = candidates
+            .iter()
+            .map(|column| column.distance_from_center())
+            .min();
         candidates
             .into_iter()
-            .filter(|column| Some(from_center(column)) == nearest)
+            .filter(|column| Some(column.distance_from_center()) == nearest)
             .choose(&mut self.rng)
             .map(ChosenMove::without_evaluation)
             .ok_or(PlayerError::GameOver)
@@ -72,8 +66,7 @@ mod tests {
     /// The names of the moves that greedy chooses with various seeds in the game
     /// after `moves`, one digit each.
     fn choices(moves: &str) -> String {
-        let moves = moves.chars().map(|m| m.to_string().parse().unwrap());
-        let game = Game::from_moves(moves).unwrap();
+        let game: Game = moves.parse().unwrap();
         let chosen: BTreeSet<String> = (0..40)
             .map(|seed| {
                 GreedyPlayer::new(seed)

@@ -14,8 +14,10 @@ c4-core = { path = "../c4-core" }
 c4-players = { path = "../c4-players" }
 clap.workspace = true
 rand.workspace = true
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_with.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

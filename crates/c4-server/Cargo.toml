@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-anyhow = "1"
+anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 c4-built-in = { path = "../c4-built-in" }
 c4-core = { path = "../c4-core" }
@@ -16,10 +16,10 @@ c4-net-player = { path = "../c4-net-player" }
 c4-players = { path = "../c4-players" }
 c4-referee = { path = "../c4-referee" }
 c4-solver = { path = "../c4-solver" }
-clap = { version = "4.6", features = ["derive", "wrap_help"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror = "2"
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 tokio = { version = "1", features = ["macros", "net", "rt", "sync"] }
 tower-http = { version = "0.7", features = ["fs", "set-header"] }
 

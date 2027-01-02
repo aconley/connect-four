@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import Annotated
 
 import torch
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
+from c4_trainer.command_line import file_argument
 from c4_trainer.convolutional_net import ConvolutionalNetSettings
 from c4_trainer.net import PositionNet
 from c4_trainer.self_play import SelfPlaySettings
+from c4_trainer.strict_settings import StrictSettings
 from c4_trainer.training import TrainingSettings
 from c4_trainer.transformer_net import TransformerNetSettings
 
@@ -25,11 +27,8 @@ AnyNetSettings = Annotated[
 ]
 
 
-class Config(BaseModel):
+class Config(StrictSettings):
     """The settings of a run."""
-
-    # Unknown names are errors, so that a misspelled setting is not just ignored.
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     # What the net is made of.
     net: AnyNetSettings = ConvolutionalNetSettings()
@@ -61,16 +60,8 @@ def add_config_option(parser: argparse._ActionsContainer) -> None:
     """
     parser.add_argument(
         "--config",
-        type=_config_argument,
+        type=file_argument(read_config),
         default=Config(),
         metavar="FILE",
         help="the settings, in TOML; the defaults without it",
     )
-
-
-def _config_argument(file: str) -> Config:
-    """Reads the file for `argparse`, which shows only errors of its own type nicely."""
-    try:
-        return read_config(Path(file))
-    except (OSError, ValueError) as error:
-        raise argparse.ArgumentTypeError(f"cannot use {file}: {error}") from None

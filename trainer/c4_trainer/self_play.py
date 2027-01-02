@@ -11,21 +11,19 @@ from typing import Literal, Self
 import numpy as np
 import numpy.typing as npt
 from c4_rust import play_against_itself
-from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
+from pydantic import NonNegativeInt, PositiveInt
 
 from c4_trainer.net import PositionNet
 from c4_trainer.net_evaluator import net_evaluator
 from c4_trainer.replacing_files import replacing
+from c4_trainer.strict_settings import StrictSettings
 
 SearchMethod = Literal["puct", "gumbel"]
 """The kinds of tree search: that of AlphaZero, and Gumbel search."""
 
 
-class SelfPlaySettings(BaseModel):
+class SelfPlaySettings(StrictSettings):
     """How a net plays against itself."""
-
-    # Unknown names are errors, so that a misspelled setting is not just ignored.
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     # How to search for each move, and how many positions to look at.
     method: SearchMethod = "puct"

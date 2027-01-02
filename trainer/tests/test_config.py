@@ -1,10 +1,11 @@
+import argparse
 from pathlib import Path
 
 import pytest
 import torch
 from pydantic import ValidationError
 
-from c4_trainer.config import AnyNetSettings, Config, read_config
+from c4_trainer.config import AnyNetSettings, Config, add_config_option, read_config
 from c4_trainer.convolutional_net import ConvolutionalNetSettings
 from c4_trainer.transformer_net import TransformerNetSettings
 
@@ -79,3 +80,17 @@ def test_nets_from_the_same_seed_are_equal() -> None:
 
 def test_nets_from_different_seeds_differ() -> None:
     assert not all(map(torch.equal, _weights(1), _weights(2)))
+
+
+@pytest.mark.parametrize("text", [None, "sed = 1\n"], ids=["missing", "wrong"])
+def test_a_config_file_that_cannot_be_used_is_a_clean_error(
+    text: str | None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "wrong.toml"
+    if text is not None:
+        file.write_text(text)
+    parser = argparse.ArgumentParser()
+    add_config_option(parser)
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--config", str(file)])
+    assert f"argument --config: cannot use {file}: " in capsys.readouterr().err

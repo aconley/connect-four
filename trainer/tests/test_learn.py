@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -6,7 +7,7 @@ import torch
 
 from c4_trainer.config import Config
 from c4_trainer.convolutional_net import ConvolutionalNetSettings
-from c4_trainer.learn import learn
+from c4_trainer.learn import learn, main
 from c4_trainer.saved_net import load_net
 from c4_trainer.self_play import SelfPlaySettings
 from c4_trainer.training import TrainingSettings
@@ -88,3 +89,19 @@ def test_a_run_does_not_go_on_with_other_settings(tmp_path: Path) -> None:
     learn(tmp_path, CONFIG, rounds=1, device="cpu")
     with pytest.raises(SystemExit, match="other settings"):
         learn(tmp_path, CONFIG.model_copy(update={"seed": 1}), rounds=2, device="cpu")
+
+
+def test_the_command_runs_a_round(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The settings of `CONFIG`.
+    config = tmp_path / "tiny.toml"
+    config.write_text(
+        '[net]\ndesign = "convolutional"\nchannels = 8\nblocks = 1\n'
+        "[self_play]\nsimulations = 2\ngames = 4\nparallel_games = 4\n"
+        "[training]\nwindow = 2\nuses = 1\nbatch_size = 32\n"
+    )
+    run = tmp_path / "run"
+    argv = ["learn", str(run), f"--config={config}", "--rounds=1", "--device=cpu"]
+    monkeypatch.setattr(sys, "argv", argv)
+    main()
+    assert [entry["round"] for entry in _log(run)] == [1]
+    assert Config.model_validate_json((run / "config.json").read_text()) == CONFIG

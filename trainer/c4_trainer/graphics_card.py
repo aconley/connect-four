@@ -25,7 +25,7 @@ def compile_if_cuda(net: PositionNet) -> None:
     That happens when the net is used for the first time, and takes about half a minute in
     all. So training does this, but `c4_trainer.grade` doesn't.
     """
-    if _device_of(net).type == "cuda":
+    if net.device.type == "cuda":
         # The search asks about more or fewer positions every time. PyTorch notices that the
         # number changes, and compiles once more for any number, not for each new one.
         net.compile()
@@ -39,9 +39,5 @@ def use_16_bits_if_cuda(net: PositionNet) -> torch.autocast:
     """
     # Of the two kinds of 16-bit numbers, this one has the same range as 32-bit ones and
     # only fewer digits, so training needs no special care.
-    device = _device_of(net).type
+    device = net.device.type
     return torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda")
-
-
-def _device_of(net: PositionNet) -> torch.device:
-    return next(net.parameters()).device

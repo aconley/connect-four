@@ -27,7 +27,7 @@ def net_evaluator(net: PositionNet) -> Iterator[Evaluate]:
     Meanwhile it is in the mode for playing. Afterwards it is back in the mode that it was
     in.
     """
-    device = next(net.parameters()).device
+    device = net.device
 
     @torch.inference_mode()
     def evaluate(planes: FloatArray) -> tuple[FloatArray, FloatArray]:
@@ -37,10 +37,5 @@ def net_evaluator(net: PositionNet) -> Iterator[Evaluate]:
         win, _, loss = output.result.float().softmax(dim=1).unbind(dim=1)
         return output.policy.float().numpy(force=True), (win - loss).numpy(force=True)
 
-    was_training = net.training
-    # Batch normalization works differently in training.
-    net.eval()
-    try:
+    with net.playing():
         yield evaluate
-    finally:
-        net.train(was_training)

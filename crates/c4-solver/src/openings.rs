@@ -32,8 +32,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use c4_core::Position;
+use rayon::prelude::*;
 
-use crate::solver::for_each_on_all_cores;
 use crate::transposition_table::{KEY_BITS, KEY_MASK};
 use crate::{Score, Solver};
 
@@ -139,7 +139,7 @@ pub fn generate_openings(
     let solver = Solver::new(Openings::new());
     // Becomes true when the file cannot be written, which ends the work.
     let cancel = AtomicBool::new(false);
-    for_each_on_all_cores(&missing, |position| {
+    missing.par_iter().with_max_len(1).for_each(|position| {
         let Ok(score) = solver.solve_unless(&cancel, position) else {
             return;
         };

@@ -1,5 +1,7 @@
 //! End-to-end tests of single games, their records and subprocess players.
 
+#[cfg(unix)]
+use std::process::Command;
 use std::time::Duration;
 
 use c4_core::{Column, Side};
@@ -7,6 +9,8 @@ use c4_players::{ChosenMove, Game, Player, PlayerError, SearchLimits};
 use c4_referee::{GameRecord, Termination, play_game, player_from_spec};
 #[cfg(unix)]
 use c4_referee::{TournamentSettings, run_tournament};
+#[cfg(unix)]
+use tempfile::TempDir;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -146,14 +150,13 @@ fn an_engine_that_exits_at_once_cannot_be_started() {
     assert!(error.contains("cannot start"), "{error}");
 }
 
-/// Writes a shell script that acts as an engine to a new directory, whose name
-/// has `name` in it, and returns the directory and the player spec. The path has a
-/// space, to check that quotes keep it together.
+/// Writes a shell script that acts as an engine to a new directory, which is deleted on
+/// drop. Returns the directory and the player spec. The path has a space, to check that
+/// quotes keep it together.
 #[cfg(unix)]
-fn script_engine(name: &str, body: &str) -> (std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!("c4-referee {name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let script = dir.join("engine.sh");
+fn script_engine(body: &str) -> (TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("my engine.sh");
     std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
     let spec = format!("cmd:/bin/sh '{}'", script.display());
     (dir, spec)
@@ -166,7 +169,7 @@ const SAY_HELLO: &str = "read line\necho '{\"reply\":\"hello\",\"version\":1}'\n
 #[test]
 fn an_engine_that_dies_mid_match_forfeits_without_hanging() {
     // Completes the handshake and then exits.
-    let (dir, spec) = script_engine("dies", SAY_HELLO);
+    let (_dir, spec) = script_engine(SAY_HELLO);
     let mut dying = player(&spec, 0);
     let mut greedy = player("greedy", 0);
     let limits = SearchLimits::default();
@@ -178,7 +181,6 @@ fn an_engine_that_dies_mid_match_forfeits_without_hanging() {
     let again = play_game(dying.as_mut(), greedy.as_mut(), &Game::new(), &limits);
     assert_eq!(again.termination, Termination::PlayerFailure);
     assert_eq!(again.reason, record.reason);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[cfg(unix)]
@@ -190,7 +192,7 @@ fn an_engine_that_answers_resign_resigns_and_stays_usable() {
          *) echo '{{\"reply\":\"ready\"}}' ;;\n\
          esac; done\n"
     );
-    let (dir, spec) = script_engine("resigns", &body);
+    let (_dir, spec) = script_engine(&body);
     let mut players = [player(&spec, 0), player("greedy", 0)];
     let settings = TournamentSettings {
         games_per_pairing: 2,
@@ -202,7 +204,6 @@ fn an_engine_that_answers_resign_resigns_and_stays_usable() {
         assert_eq!(record.termination, Termination::Resigned, "{record:?}");
     });
     assert_eq!(standings[0].tally.losses, 2);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Checks that `result` is a failure whose reason contains `expected`.
@@ -217,20 +218,19 @@ fn assert_fails_with<T: std::fmt::Debug>(result: Result<T, PlayerError>, expecte
 #[cfg(unix)]
 #[test]
 fn an_engine_that_does_not_get_ready_in_time_fails() {
-    let (dir, spec) = script_engine("sleeps", &format!("{SAY_HELLO}exec sleep 30\n"));
+    let (_dir, spec) = script_engine(&format!("{SAY_HELLO}exec sleep 30\n"));
     let mut sleeping = player_from_spec(&spec, 0, Duration::from_secs(2)).unwrap();
     assert_fails_with(
         sleeping.new_game(),
         "no reply to {\"command\":\"new-game\"}",
     );
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[cfg(unix)]
 #[test]
 fn an_engine_that_does_not_choose_in_time_fails() {
     let body = format!("{SAY_HELLO}read line\necho '{{\"reply\":\"ready\"}}'\nexec sleep 30\n");
-    let (dir, spec) = script_engine("thinks", &body);
+    let (_dir, spec) = script_engine(&body);
     let mut thinking = player_from_spec(&spec, 0, Duration::from_secs(2)).unwrap();
     thinking.new_game().unwrap();
     let limits = SearchLimits {
@@ -238,7 +238,6 @@ fn an_engine_that_does_not_choose_in_time_fails() {
         ..SearchLimits::default()
     };
     assert_fails_with(thinking.choose_move(&Game::new(), &limits), "within 2.1s");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[cfg(unix)]
@@ -249,23 +248,40 @@ fn an_engine_that_sends_an_extra_line_fails() {
         "{SAY_HELLO}read line\nprintf '{{\"reply\":\"ready\"}}\\n{{\"reply\":\"resign\"}}\\n'\n\
          exec sleep 30\n"
     );
-    let (dir, spec) = script_engine("babbles", &body);
+    let (_dir, spec) = script_engine(&body);
     let mut babbling = player(&spec, 0);
     babbling.new_game().unwrap();
     // Give the thread that reads the lines time to pass on the second one.
     std::thread::sleep(Duration::from_millis(200));
     let choice = babbling.choose_move(&Game::new(), &SearchLimits::default());
     assert_fails_with(choice, "extra line");
-    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_that_goes_on_after_its_input_ends_is_killed() {
+    // It writes its process id to a file next to the script, and doesn't read on.
+    let note_id = r#"echo $$ > "${0%/*}/id""#;
+    let (dir, spec) = script_engine(&format!("{note_id}\n{SAY_HELLO}exec sleep 30\n"));
+    let engine = player(&spec, 0);
+    let id = std::fs::read_to_string(dir.path().join("id")).unwrap();
+    // The signal 0 only asks whether the process exists.
+    let is_running = || {
+        let ask = format!("kill -0 {id}");
+        let output = Command::new("sh").args(["-c", &ask]).output().unwrap();
+        output.status.success()
+    };
+    assert!(is_running());
+    drop(engine);
+    assert!(!is_running());
 }
 
 #[cfg(unix)]
 #[test]
 fn a_name_in_front_of_a_command_is_the_players_name() {
-    let (dir, spec) = script_engine("named", SAY_HELLO);
+    let (_dir, spec) = script_engine(SAY_HELLO);
     // Without a name in front, a later `=cmd:` belongs to the command.
     let unnamed = format!("{spec} --x=cmd:y");
     assert_eq!(player(&unnamed, 0).name(), unnamed);
     assert_eq!(player(&format!("mine={unnamed}"), 0).name(), "mine");
-    let _ = std::fs::remove_dir_all(dir);
 }

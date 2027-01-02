@@ -14,10 +14,8 @@ fn referee(args: &[&str]) -> std::process::Output {
 
 #[test]
 fn a_tournament_prints_the_best_player_first_and_writes_a_replayable_log() {
-    let path = std::env::temp_dir().join(format!(
-        "c4-referee-tournament-{}.jsonl",
-        std::process::id()
-    ));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("games.jsonl");
     let out = referee(&[
         "tournament",
         "random",
@@ -49,7 +47,6 @@ fn a_tournament_prints_the_best_player_first_and_writes_a_replayable_log() {
         let moves = moves.map(|m| m.as_str().unwrap().parse().unwrap());
         assert!(Game::from_moves(moves).unwrap().is_over());
     }
-    let _ = std::fs::remove_file(path);
 }
 
 #[cfg(unix)]
@@ -61,9 +58,8 @@ fn a_failing_subprocess_gives_a_warning_and_exit_status_1() {
     assert_eq!(out.status.code(), Some(2));
 
     // An engine that handshakes and then dies forfeits every game.
-    let dir = std::env::temp_dir().join(format!("c4-referee-cli-fail-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let script = dir.join("dying-engine.sh");
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("dying-engine.sh");
     std::fs::write(
         &script,
         "#!/bin/sh\nread line\necho '{\"reply\":\"hello\",\"version\":1}'\n",
@@ -79,7 +75,6 @@ fn a_failing_subprocess_gives_a_warning_and_exit_status_1() {
             .all(|part| stderr.contains(part)),
         "{stderr}"
     );
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

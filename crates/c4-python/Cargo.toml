@@ -18,12 +18,11 @@ doctest = false
 [dependencies]
 c4-alphazero = { path = "../c4-alphazero" }
 c4-core = { path = "../c4-core" }
-c4-players = { path = "../c4-players" }
 c4-solver = { path = "../c4-solver" }
 # Hands arrays of numbers to NumPy and back.
 numpy = "0.30"
 pyo3 = "0.30"
-rand = "0.10"
+rand.workspace = true
 
 [lints]
 workspace = true

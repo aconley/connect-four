@@ -6,7 +6,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use c4_core::IllegalMove;
 use c4_net_player::AlphaZeroPlayer;
@@ -50,11 +50,7 @@ impl Engine {
     /// the spec fixes one.
     pub fn build(&self) -> anyhow::Result<Box<dyn Player>> {
         match self {
-            Self::Spec(spec) => {
-                let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
-                let seed = since_epoch.map_or(0, |time| time.as_nanos() as u64);
-                Ok(player_from_spec(spec, seed, REPLY_TIMEOUT)?)
-            }
+            Self::Spec(spec) => Ok(player_from_spec(spec, rand::random(), REPLY_TIMEOUT)?),
             Self::Net { net, playouts } => {
                 Ok(Box::new(AlphaZeroPlayer::new(net.evaluator()?, *playouts)))
             }
@@ -347,15 +343,13 @@ mod tests {
         let engine = Engine::Spec("perfect".to_owned());
         let mut thread = EngineThread::start(engine, SearchLimits::default(), sender);
         // Just after the openings, so this takes long.
-        let moves = "44444326".chars().map(|m| m.to_string().parse().unwrap());
-        thread.request_move(1, Game::from_moves(moves).unwrap(), Duration::ZERO);
+        thread.request_move(1, "44444326".parse().unwrap(), Duration::ZERO);
         thread.stop();
         let answer = answers.blocking_recv().unwrap();
         assert!(matches!(answer.chosen, Err(PlayerError::Failed(_))));
 
         // It is usable again.
-        let moves = "121212".chars().map(|m| m.to_string().parse().unwrap());
-        thread.request_move(2, Game::from_moves(moves).unwrap(), Duration::ZERO);
+        thread.request_move(2, "121212".parse().unwrap(), Duration::ZERO);
         let answer = answers.blocking_recv().unwrap();
         assert_eq!(answer.chosen.unwrap().column, "1".parse().unwrap());
     }

@@ -9,10 +9,12 @@ use std::time::Instant;
 
 use anyhow::{Context, ensure};
 use c4_core::{Column, Position};
-use c4_players::{Game, RandomPlayer};
+use c4_players::Game;
 use c4_solver::{Score, Solver, generate_openings, grade_random_positions};
 use clap::builder::RangedU64ValueParser;
 use clap::{Parser, Subcommand};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 
 /// Solves Connect 4 positions under perfect play
 #[derive(Parser)]
@@ -118,15 +120,9 @@ fn query(moves: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The position after `moves`, which are columns written one after the other: `4453` is
-/// column 4 twice, then 5, then 3. It is an error if a move is illegal or the game is
-/// over.
+/// The position after `moves`, as [`Game`] reads them. It is an error if the game is over.
 fn parse_position(moves: &str) -> anyhow::Result<Position> {
-    let mut game = Game::new();
-    for name in moves.chars() {
-        let column: Column = name.to_string().parse()?;
-        game.play(column)?;
-    }
+    let game: Game = moves.parse()?;
     ensure!(!game.is_over(), "the game is over after {moves}");
     Ok(*game.position())
 }
@@ -137,15 +133,7 @@ fn describe(score: Score) -> String {
         return "draw".to_owned();
     }
     let result = if score.is_win() { "win" } else { "loss" };
-    let pieces = score.final_pieces();
-    let suffix = match (pieces % 10, pieces % 100) {
-        (_, 11..=13) => "th",
-        (1, _) => "st",
-        (2, _) => "nd",
-        (3, _) => "rd",
-        _ => "th",
-    };
-    format!("{result} with the {pieces}{suffix} piece")
+    format!("{result} with piece {}", score.final_pieces())
 }
 
 /// Runs `graded-positions`: writes `per_count` random positions for each number of
@@ -155,14 +143,14 @@ fn graded_positions(output: &Path, per_count: usize, seed: u64) -> anyhow::Resul
     let solver = Solver::shared();
     let mut file = BufWriter::new(File::create(output).with_context(cannot_write)?);
     let start = Instant::now();
-    let mut random = RandomPlayer::new(seed);
+    let mut rng = StdRng::seed_from_u64(seed);
     // Positions with fewer pieces belong to the openings, and with more there is little
     // left to choose.
     let numbers_of_pieces = 4..=39;
     let total = numbers_of_pieces.clone().count() * per_count;
     let mut done = 0;
     for pieces in numbers_of_pieces {
-        for position in grade_random_positions(solver, pieces, per_count, &mut random) {
+        for position in grade_random_positions(solver, pieces, per_count, &mut rng) {
             serde_json::to_writer(&mut file, &position).with_context(cannot_write)?;
             // Flushed, so that the file shows how far it is.
             writeln!(file)
@@ -192,10 +180,8 @@ mod tests {
     #[test]
     fn a_score_is_described_by_the_piece_that_ends_the_game() {
         for (number, words) in [
-            (12, "win with the 31st piece"),
-            (-11, "loss with the 32nd piece"),
-            (20, "win with the 23rd piece"),
-            (30, "win with the 13th piece"),
+            (12, "win with piece 31"),
+            (-11, "loss with piece 32"),
             (0, "draw"),
         ] {
             assert_eq!(describe(Score::try_from(number).unwrap()), words);

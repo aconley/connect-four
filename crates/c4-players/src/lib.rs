@@ -14,7 +14,7 @@ mod random;
 
 pub use deadline::Deadline;
 pub use evaluation::{ChosenMove, Evaluation, ForcedResult, Percent, PercentTooHigh};
-pub use game::Game;
+pub use game::{Game, ParseGameError};
 pub use greedy::GreedyPlayer;
 pub use player::{Player, PlayerError, SearchLimits};
-pub use random::RandomPlayer;
+pub use random::{RandomPlayer, random_game};

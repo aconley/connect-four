@@ -243,7 +243,7 @@ fn promising_first(
             // the center, which are part of the most lines.
             let was_best = Some(column) == best_before;
             let threats = after.threats(mover).count() as i8;
-            let from_center = column.index().abs_diff(Column::COUNT / 2) as u8;
+            let from_center = column.distance_from_center() as u8;
             Child {
                 column,
                 position: after,

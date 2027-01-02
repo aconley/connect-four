@@ -186,6 +186,15 @@ impl Position {
         Column::all().filter(move |&column| !over && !occupied.has_top_cell(column))
     }
 
+    /// The columns in which a piece wins at once for the side to move, from the left.
+    /// There are none when the game is over.
+    #[inline]
+    pub fn winning_moves(&self) -> impl Iterator<Item = Column> + use<> {
+        let wins = self.threats(self.to_move) & self.landing_cells();
+        let over = self.is_over();
+        wins.columns().filter(move |_| !over)
+    }
+
     /// Whether the side to move may drop a piece into `column`.
     #[inline]
     pub fn is_legal(&self, column: Column) -> bool {
@@ -456,6 +465,33 @@ mod tests {
         for moves in ["", "121212", DRAWN_GAME] {
             assert_eq!(winning(moves), [], "{moves:?}");
         }
+    }
+
+    /// The columns with which the side to move wins at once after `moves`.
+    fn winning_moves(moves: &str) -> String {
+        let columns = position(moves).winning_moves();
+        columns.map(|column| column.to_string()).collect()
+    }
+
+    #[test]
+    fn the_winning_moves_complete_a_line() {
+        // X has three in column 1, or three in the bottom row with both ends open.
+        assert_eq!(winning_moves("121212"), "1");
+        assert_eq!(winning_moves("334455"), "26");
+    }
+
+    #[test]
+    fn a_line_that_no_piece_can_complete_yet_is_no_winning_move() {
+        // O has columns 1 to 3 of the second row, but column 4 is empty.
+        assert_eq!(winning_moves("1122337"), "");
+    }
+
+    #[test]
+    fn there_are_no_winning_moves_when_the_game_is_over() {
+        // X has just won in column 1. O would be next, with three in column 2.
+        assert!(position("1212121").is_over());
+        assert_eq!(winning_moves("1212121"), "");
+        assert_eq!(winning_moves(DRAWN_GAME), "");
     }
 
     /// The columns that `check_threats` leaves after `moves`, which must not be decided.

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use c4_core::{Column, Outcome, Position};
+use c4_core::Column;
 use c4_players::{ChosenMove, Evaluation, ForcedResult, Game, Player, PlayerError, SearchLimits};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -41,15 +41,6 @@ impl PerfectPlayer {
     }
 }
 
-/// The moves that win at once, which need no search to be seen as the best.
-fn winning_moves(position: &Position) -> Vec<Column> {
-    let win = Some(Outcome::Win(position.to_move()));
-    position
-        .legal_moves()
-        .filter(|&column| position.after(column).outcome() == win)
-        .collect()
-}
-
 impl Player for PerfectPlayer {
     fn name(&self) -> &str {
         "perfect"
@@ -68,7 +59,8 @@ impl Player for PerfectPlayer {
         if position.is_over() {
             return Err(PlayerError::GameOver);
         }
-        let mut best = winning_moves(position);
+        // These need no search to be seen as the best.
+        let mut best: Vec<Column> = position.winning_moves().collect();
         let result = if best.is_empty() {
             let scores = Solver::shared()
                 .scores_unless(&self.stop, position)
@@ -99,8 +91,7 @@ mod tests {
     /// The names of the moves that are chosen with various seeds after `moves`, one
     /// digit each.
     fn choices(moves: &str) -> String {
-        let moves = moves.chars().map(|m| m.to_string().parse().unwrap());
-        let game = Game::from_moves(moves).unwrap();
+        let game: Game = moves.parse().unwrap();
         let chosen: BTreeSet<String> = (0..20)
             .map(|seed| {
                 PerfectPlayer::new(seed)
@@ -127,8 +118,7 @@ mod tests {
 
     /// What perfect thinks of the position after `moves`, one digit each.
     fn evaluation(moves: &str) -> Evaluation {
-        let moves = moves.chars().map(|m| m.to_string().parse().unwrap());
-        let game = Game::from_moves(moves).unwrap();
+        let game: Game = moves.parse().unwrap();
         let chosen = PerfectPlayer::new(0).choose_move(&game, &SearchLimits::default());
         chosen.unwrap().evaluation
     }
@@ -152,8 +142,7 @@ mod tests {
 
     #[test]
     fn perfect_has_no_move_when_the_game_is_over() {
-        let moves = "1212121".chars().map(|m| m.to_string().parse().unwrap());
-        let game = Game::from_moves(moves).unwrap();
+        let game: Game = "1212121".parse().unwrap();
         let column = PerfectPlayer::new(0).choose_move(&game, &SearchLimits::default());
         assert_eq!(column, Err(PlayerError::GameOver));
     }

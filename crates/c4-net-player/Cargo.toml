@@ -15,12 +15,12 @@ c4-players = { path = "../c4-players" }
 # version is fixed. Without its default features, it loads the library from a file that we
 # name, instead of downloading one while it is built.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
-thiserror = "2"
+thiserror.workspace = true
 
 [dev-dependencies]
 c4-solver = { path = "../c4-solver" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

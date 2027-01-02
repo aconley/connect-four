@@ -10,10 +10,10 @@ publish.workspace = true
 [dependencies]
 c4-core = { path = "../c4-core" }
 c4-players = { path = "../c4-players" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 
 [dev-dependencies]
-serde_json = "1"
+serde_json.workspace = true
 
 [lints]
 workspace = true

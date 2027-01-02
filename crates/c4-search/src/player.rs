@@ -187,8 +187,7 @@ mod tests {
 
     /// The game after `moves`, one digit each.
     fn game(moves: &str) -> Game {
-        let moves = moves.chars().map(|m| m.to_string().parse().unwrap());
-        Game::from_moves(moves).unwrap()
+        moves.parse().unwrap()
     }
 
     fn choose(player: &mut dyn Player, game: &Game, limits: &SearchLimits) -> String {

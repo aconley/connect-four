@@ -3,14 +3,14 @@
 
 use std::cmp::Ordering;
 use std::process::ExitCode;
-use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, anyhow};
-use c4_players::{Game, Player, SearchLimits};
+use anyhow::Context;
+use c4_players::{Player, SearchLimits};
 use c4_referee::player_from_spec;
 use c4_solver::{GradedPosition, MoveGrades, graded_positions};
 use clap::Args;
+use rayon::prelude::*;
 
 use crate::cli::{
     DEFAULT_MOVE_TIME, DEFAULT_TIMEOUT_SECS, GameOptions, describe_spec, print_table,
@@ -43,14 +43,7 @@ pub struct GradeArgs {
 /// table of how often they made no mistake, the best player first. The players run at
 /// the same time, as many as there are cores.
 pub fn run(args: GradeArgs) -> anyhow::Result<ExitCode> {
-    let positions = graded_positions()
-        .into_iter()
-        .map(|graded| {
-            let game = Game::from_moves(graded.moves.iter().copied())
-                .context("a graded position has an illegal move")?;
-            Ok((game, graded))
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+    let positions = graded_positions();
     let limits = args.game.limits(DEFAULT_MOVE_TIME);
     let timeout = Duration::from_secs(args.timeout_secs);
     let players: Vec<(&String, u64)> = args
@@ -59,31 +52,17 @@ pub fn run(args: GradeArgs) -> anyhow::Result<ExitCode> {
         .enumerate()
         .map(|(index, spec)| (spec, args.seed.wrapping_add(index as u64)))
         .collect();
-
-    let cores = thread::available_parallelism().map_or(1, usize::from);
-    let mut graded = Vec::new();
-    for batch in players.chunks(cores) {
-        // A player cannot move between threads, so each thread builds its own.
-        let results = thread::scope(|scope| {
-            let threads: Vec<_> = batch
-                .iter()
-                .map(|&(spec, seed)| {
-                    let positions = &positions;
-                    let thread = scope.spawn(move || {
-                        let mut player =
-                            player_from_spec(spec, seed, timeout).with_context(|| spec.clone())?;
-                        grade(player.as_mut(), positions, &limits)
-                    });
-                    (spec, thread)
-                })
-                .collect();
-            threads
-                .into_iter()
-                .map(|(spec, thread)| thread.join().map_err(|_| anyhow!("{spec} crashed"))?)
-                .collect::<anyhow::Result<Vec<_>>>()
-        })?;
-        graded.extend(results);
-    }
+    let results: Vec<anyhow::Result<PlayerGrades>> = players
+        .par_iter()
+        .with_max_len(1)
+        .map(|&(spec, seed)| {
+            // A player cannot move between threads, so it is built where it plays.
+            let mut player = player_from_spec(spec, seed, timeout).with_context(|| spec.clone())?;
+            grade(player.as_mut(), &positions, &limits)
+        })
+        .collect();
+    // Of several errors, this shows that of the first player in the command.
+    let mut graded = results.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
     graded.sort_by(PlayerGrades::best_first);
     let [early, middle, late] = MoveGrades::STAGES;
     print_table(
@@ -96,15 +75,15 @@ pub fn run(args: GradeArgs) -> anyhow::Result<ExitCode> {
 /// Asks `player` for its move in each of the `positions`.
 fn grade(
     player: &mut dyn Player,
-    positions: &[(Game, GradedPosition)],
+    positions: &[GradedPosition],
     limits: &SearchLimits,
 ) -> anyhow::Result<PlayerGrades> {
     let name = player.name().to_owned();
     let mut moves = MoveGrades::default();
-    for (game, graded) in positions {
+    for graded in positions {
         let chosen = player
             .new_game()
-            .and_then(|()| player.choose_move(game, limits))
+            .and_then(|()| player.choose_move(&graded.game, limits))
             .with_context(|| name.clone())?;
         moves
             .add(graded, chosen.column)

@@ -35,7 +35,7 @@
 //! One move that is good enough settles a position. So before searching any move, the
 //! solver looks whether the table already has such a one.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::thread;
 
@@ -90,8 +90,8 @@ impl Solver {
         &SHARED
     }
 
-    /// Finds what each legal move in `position` is worth, on as many threads as the
-    /// computer can run at once, and calls `report` with each result when it is ready.
+    /// Finds what each legal move in `position` is worth, all at the same time, and calls
+    /// `report` with each result when it is ready.
     ///
     /// Soon after `cancel` becomes true it stops, without the results that are missing.
     pub fn score_moves(
@@ -100,14 +100,21 @@ impl Solver {
         cancel: &AtomicBool,
         report: impl Fn(MoveScore) + Sync,
     ) {
-        let columns: ArrayVec<Column, { Column::COUNT }> = position.legal_moves().collect();
-        for_each_on_all_cores(&columns, |&column| {
+        let score_move = |column| {
             let Ok(score) = self.solve_unless(cancel, &position.after(column)) else {
                 return;
             };
             // The score after the move is the opponent's.
             let score = -score;
             report(MoveScore { column, score });
+        };
+        // Threads of its own, not those of `rayon`, which all callers would share: there,
+        // a position that takes long would hold up those that others ask for meanwhile.
+        thread::scope(|scope| {
+            for column in position.legal_moves() {
+                let score_move = &score_move;
+                scope.spawn(move || score_move(column));
+            }
         });
     }
 
@@ -182,23 +189,6 @@ impl Solver {
 /// The error from a search that was cancelled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cancelled;
-
-/// Calls `work` with each of `items`, on as many threads as the computer can run at
-/// once. Each thread takes the next item when it is done with one.
-pub(crate) fn for_each_on_all_cores<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
-    let next = AtomicUsize::new(0);
-    let take_items = || {
-        while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
-            work(item);
-        }
-    };
-    let threads = thread::available_parallelism().map_or(1, usize::from);
-    thread::scope(|scope| {
-        for _ in 0..threads.min(items.len()) {
-            scope.spawn(take_items);
-        }
-    });
-}
 
 /// A search in progress, on one thread.
 struct Search<'a> {
@@ -301,7 +291,7 @@ fn promising_first(position: &Position, moves: Bitboard) -> ArrayVec<Position, {
             // center, which are part of the most lines.
             let after = position.after(column);
             let threats = after.threats(mover).count() as i8;
-            let from_center = column.index().abs_diff(Column::COUNT / 2) as u8;
+            let from_center = column.distance_from_center() as u8;
             ((-threats, from_center), after)
         })
         .collect();

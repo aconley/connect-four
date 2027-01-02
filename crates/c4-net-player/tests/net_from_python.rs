@@ -63,7 +63,7 @@ fn the_answers_are_those_of_pytorch() {
     let RandomNet { file, judgments } = &*RANDOM_NET;
     let positions: Vec<Position> = graded_positions()
         .into_iter()
-        .map(|graded| *Game::from_moves(graded.moves).unwrap().position())
+        .map(|graded| *graded.game.position())
         .collect();
     let mut evaluator = NetEvaluator::load(&RUNTIME, file).unwrap();
     let answers = evaluator.evaluate(&positions).unwrap();

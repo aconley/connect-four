@@ -124,8 +124,7 @@ mod tests {
     use super::*;
 
     fn game(moves: &str) -> Game {
-        let moves = moves.chars().map(|m| m.to_string().parse().unwrap());
-        Game::from_moves(moves).unwrap()
+        moves.parse().unwrap()
     }
 
     /// Runs `choose_move` with `script` as the human's typed input, and

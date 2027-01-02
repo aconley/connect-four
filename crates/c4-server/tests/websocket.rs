@@ -2,11 +2,14 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+#[cfg(unix)]
+use tempfile::NamedTempFile;
+use tempfile::TempDir;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
@@ -169,31 +172,25 @@ fn engine_names(welcome: &Value) -> Vec<&str> {
 }
 
 /// A directory holding a page, inside one that holds a file which must not be
-/// served. Deleted on drop.
+/// served. They are deleted on drop.
 struct TestPage {
-    parent: PathBuf,
+    parent: TempDir,
 }
 
 impl TestPage {
-    /// Writes the files; `test` keeps those of parallel tests apart.
-    fn new(test: &str) -> Self {
-        let name = format!("c4-server-page-{test}-{}", std::process::id());
-        let parent = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(parent.join("ui")).unwrap();
-        std::fs::write(parent.join("ui/index.html"), "<title>A page</title>").unwrap();
-        std::fs::write(parent.join("secret.txt"), "secret").unwrap();
+    /// Writes the files.
+    fn new() -> Self {
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path();
+        std::fs::create_dir(path.join("ui")).unwrap();
+        std::fs::write(path.join("ui/index.html"), "<title>A page</title>").unwrap();
+        std::fs::write(path.join("secret.txt"), "secret").unwrap();
         Self { parent }
     }
 
     /// Starts a server for the page.
     fn serve(&self) -> Server {
-        Server::start(&["--ui", self.parent.join("ui").to_str().unwrap()])
-    }
-}
-
-impl Drop for TestPage {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.parent);
+        Server::start(&["--ui", self.parent.path().join("ui").to_str().unwrap()])
     }
 }
 
@@ -202,29 +199,28 @@ impl Drop for TestPage {
 /// properly. The file is deleted on drop.
 #[cfg(unix)]
 struct ScriptedEngine {
-    path: PathBuf,
+    script: NamedTempFile,
 }
 
 #[cfg(unix)]
 impl ScriptedEngine {
-    /// Writes the script; `test` keeps the files of parallel tests apart.
-    fn new(test: &str, on_choose: &str) -> Self {
-        let name = format!("c4-server-{test}-{}.sh", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        let script = format!(
+    /// Writes the script.
+    fn new(on_choose: &str) -> Self {
+        let text = format!(
             r#"while read -r line; do case "$line" in
 *hello*) echo '{{"reply":"hello","version":1}}';;
 *new-game*) echo '{{"reply":"ready"}}';;
 *choose*) {on_choose};;
 esac; done"#
         );
-        std::fs::write(&path, script).unwrap();
-        Self { path }
+        let script = NamedTempFile::new().unwrap();
+        std::fs::write(&script, text).unwrap();
+        Self { script }
     }
 
     /// Starts a server that offers this engine as `scripted`.
     fn serve(&self) -> Server {
-        let option = format!("scripted=cmd:/bin/sh {}", self.path.display());
+        let option = format!("scripted=cmd:/bin/sh {}", self.script.path().display());
         Server::start(&["--engine", &option])
     }
 }
@@ -233,13 +229,6 @@ esac; done"#
 #[cfg(unix)]
 fn reply_move(column: &str) -> String {
     format!(r#"echo '{{"reply":"move","column":"{column}"}}'"#)
-}
-
-#[cfg(unix)]
-impl Drop for ScriptedEngine {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }
 
 #[test]
@@ -421,6 +410,31 @@ fn the_winner_and_the_winning_cells_arrive_in_the_last_state() {
 }
 
 #[test]
+fn a_full_board_without_a_line_is_a_draw() {
+    let server = Server::start(&[]);
+    let (mut browser, _) = server.connect();
+    let mut state = browser.new_game(human(), human());
+    for column in "547125662261271266215743771576315353334444".chars() {
+        state = browser.play(&column.to_string());
+    }
+    assert_eq!(state["status"], json!({"kind": "finished", "winner": null}));
+    assert_eq!(state["winning_cells"], json!([]));
+}
+
+#[test]
+fn turning_the_analysis_on_twice_keeps_its_values() {
+    let server = Server::start(&[]);
+    let (mut browser, _) = server.connect();
+    browser.new_game(human(), human());
+    for column in LATE_GAME.chars() {
+        browser.play(&column.to_string());
+    }
+    let state = browser.analyze(true);
+    let values = browser.wait_for_analysis(state)["analysis"].clone();
+    assert_eq!(browser.analyze(true)["analysis"], values);
+}
+
+#[test]
 fn a_human_can_finish_a_game_against_greedy_on_either_side() {
     let server = Server::start(&["--pace", "0"]);
     let (mut browser, _) = server.connect();
@@ -488,7 +502,7 @@ fn a_move_for_an_undone_position_is_ignored() {
         reply_move("7"),
         reply_move("6")
     );
-    let engine_script = ScriptedEngine::new("undone", &on_choose);
+    let engine_script = ScriptedEngine::new(&on_choose);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
     browser.new_game(human(), engine("scripted"));
@@ -508,7 +522,7 @@ fn evaluations_stay_with_their_moves_and_go_with_them_on_undo() {
         r#"echo '{"reply":"move","column":"5","#,
         r#""evaluation":{"kind":"estimate","score":-3,"depth":8}}'"#,
     );
-    let engine_script = ScriptedEngine::new("evaluates", reply);
+    let engine_script = ScriptedEngine::new(reply);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
     browser.new_game(human(), engine("scripted"));
@@ -545,36 +559,37 @@ fn wait_for_file(path: &std::path::Path) {
 #[cfg(unix)]
 #[test]
 fn an_engine_gets_ready_while_the_human_thinks() {
-    let ready = std::env::temp_dir().join(format!("c4-server-ready-{}", std::process::id()));
-    let engine_script = ScriptedEngine::new("ready", &reply_move("1"));
+    let folder = tempfile::tempdir().unwrap();
+    let ready = folder.path().join("ready");
+    let engine_script = ScriptedEngine::new(&reply_move("1"));
     // Reports that `new-game` has arrived by creating the file.
-    let script = std::fs::read_to_string(&engine_script.path).unwrap();
+    let script = std::fs::read_to_string(&engine_script.script).unwrap();
     let reporting = script.replace(
         "*new-game*) ",
         &format!("*new-game*) : > {}; ", ready.display()),
     );
     assert_ne!(script, reporting);
-    std::fs::write(&engine_script.path, reporting).unwrap();
+    std::fs::write(&engine_script.script, reporting).unwrap();
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
     browser.new_game(human(), engine("scripted"));
     // The human never moves.
     wait_for_file(&ready);
-    std::fs::remove_file(ready).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn a_move_for_an_abandoned_game_is_ignored() {
     // The first engine to be asked answers 1, and every later one 7.
-    let first = std::env::temp_dir().join(format!("c4-server-first-{}", std::process::id()));
+    let folder = tempfile::tempdir().unwrap();
+    let first = folder.path().join("first");
     let on_choose = format!(
         "if mkdir {} 2>/dev/null; then sleep 1; {}; else sleep 1; {}; fi",
         first.display(),
         reply_move("1"),
         reply_move("7")
     );
-    let engine_script = ScriptedEngine::new("abandoned", &on_choose);
+    let engine_script = ScriptedEngine::new(&on_choose);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
     browser.new_game(engine("scripted"), human());
@@ -584,13 +599,12 @@ fn a_move_for_an_abandoned_game_is_ignored() {
     assert_eq!(state["status"]["kind"], "engine_turn");
     let state = browser.receive();
     assert_eq!(state["moves"], moves(&["7"]));
-    std::fs::remove_dir(first).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn an_engine_that_resigns_ends_the_game_until_undone() {
-    let engine_script = ScriptedEngine::new("resigns", r#"echo '{"reply":"resign"}'"#);
+    let engine_script = ScriptedEngine::new(r#"echo '{"reply":"resign"}'"#);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
     browser.new_game(human(), engine("scripted"));
@@ -606,7 +620,7 @@ fn an_engine_that_resigns_ends_the_game_until_undone() {
 #[test]
 fn an_illegal_engine_move_is_an_engine_failure() {
     // Always plays column 1, which is full after six moves.
-    let engine_script = ScriptedEngine::new("illegal", &reply_move("1"));
+    let engine_script = ScriptedEngine::new(&reply_move("1"));
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
     let mut state = browser.new_game(human(), engine("scripted"));
@@ -630,7 +644,7 @@ fn an_engine_that_dies_is_restarted_after_an_undo() {
         r#"case "$line" in *'"moves":["1"]'*) exit;; *) {};; esac"#,
         reply_move("5")
     );
-    let engine_script = ScriptedEngine::new("dies", &on_choose);
+    let engine_script = ScriptedEngine::new(&on_choose);
     let server = engine_script.serve();
     let (mut browser, _) = server.connect();
     browser.new_game(human(), engine("scripted"));
@@ -724,7 +738,7 @@ fn each_connection_has_its_own_game() {
 
 #[test]
 fn the_page_is_served_from_the_ui_directory() {
-    let page = TestPage::new("served");
+    let page = TestPage::new();
     let response = page.serve().get("/");
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(response.contains("content-type: text/html"), "{response}");
@@ -733,7 +747,7 @@ fn the_page_is_served_from_the_ui_directory() {
 
 #[test]
 fn the_page_may_not_load_anything_from_elsewhere() {
-    let page = TestPage::new("policy");
+    let page = TestPage::new();
     let response = page.serve().get("/");
     assert!(
         response.contains("content-security-policy: default-src 'none'; script-src 'self';"),
@@ -744,7 +758,7 @@ fn the_page_may_not_load_anything_from_elsewhere() {
 
 #[test]
 fn files_outside_the_ui_directory_are_not_served() {
-    let page = TestPage::new("outside");
+    let page = TestPage::new();
     let server = page.serve();
     for path in [
         "/../secret.txt",
@@ -762,7 +776,8 @@ fn files_outside_the_ui_directory_are_not_served() {
 
 #[test]
 fn the_browser_cannot_choose_a_program_to_run() {
-    let trace = std::env::temp_dir().join(format!("c4-server-trace-{}", std::process::id()));
+    let folder = tempfile::tempdir().unwrap();
+    let trace = folder.path().join("trace");
     let touch = format!("touch {}", trace.display());
     let server = Server::start(&["--engine", "fixed=greedy:0"]);
     let (mut browser, _) = server.connect();
